@@ -1,0 +1,806 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import type { DocumentSnapshot } from 'firebase/firestore';
+import { Loader2 } from 'lucide-react';
+import {
+  auth,
+  googleProvider,
+  parseFirestoreErrorMessage,
+  testFirestoreConnection,
+} from './lib/firebase';
+import {
+  createWarehouse,
+  deleteInvoice,
+  fetchInvoicesPage,
+  fetchMovementsPage,
+  getOrCreateUserProfile,
+  getWarehouseById,
+  joinWarehouseByCode,
+  listUserWarehouses,
+  quickAdjustStock,
+  recordStockMovement,
+  removeMedicine,
+  saveInvoice,
+  saveMedicine,
+  setActiveWarehouse,
+  subscribeMedicines,
+  subscribeRecentMovements,
+} from './lib/firestoreRepo';
+import {
+  calculateMedicinePricing,
+  deductBatchesFEFO,
+  getEarliestBatch,
+  getExpiryStatus,
+  makeId,
+  sortBatchesFEFO,
+} from './lib/pricing';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ToastStack, type ToastKind, type ToastMessage } from './components/Toast';
+import { LoginView, WarehouseOnboarding } from './components/AuthGate';
+import { AppShell } from './components/AppShell';
+import { MedicineFormModal } from './components/MedicineFormModal';
+import { DashboardView } from './views/DashboardView';
+import { InventoryView } from './views/InventoryView';
+import { AIScanView } from './views/AIScanView';
+import { SuppliersView } from './views/SuppliersView';
+import { MonitorView } from './views/MonitorView';
+import { ReportsView } from './views/ReportsView';
+import { POSView } from './views/POSView';
+import { SyncView } from './views/SyncView';
+import type {
+  AppView,
+  CartItem,
+  InvoiceItem,
+  InvoicePaymentStatus,
+  InvoiceRecord,
+  Medicine,
+  PackagingScanResult,
+  PosReceipt,
+  StockMovement,
+  UserProfile,
+  Warehouse,
+} from './types/apotek';
+
+const MOVEMENT_PAGE_SIZE = 30;
+const INVOICE_PAGE_SIZE = 30;
+
+function ApotekKuApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [activeWarehouse, setActiveWarehouseState] = useState<Warehouse | null>(null);
+  const [loadingWarehouse, setLoadingWarehouse] = useState(false);
+
+  const [activeView, setActiveView] = useState<AppView>('dashboard');
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [loadingMedicines, setLoadingMedicines] = useState(false);
+
+  const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [movementCursor, setMovementCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMoreMovements, setHasMoreMovements] = useState(false);
+  const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
+  const [movementsReloadTick, setMovementsReloadTick] = useState(0);
+
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [invoiceCursor, setInvoiceCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMoreInvoices, setHasMoreInvoices] = useState(false);
+
+  const [medModalOpen, setMedModalOpen] = useState(false);
+  const [editingMed, setEditingMed] = useState<Medicine | null>(null);
+  const [prefillScan, setPrefillScan] = useState<PackagingScanResult | null>(null);
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const notify = useCallback((kind: ToastKind, text: string) => {
+    const id = makeId('t');
+    setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  // Test Firestore connection once on boot
+  useEffect(() => {
+    void testFirestoreConnection();
+  }, []);
+
+  // Subscribe to Google Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setUserProfile(null);
+        setWarehouses([]);
+        setActiveWarehouseState(null);
+        setMedicines([]);
+        setMovements([]);
+        setInvoices([]);
+        setAuthReady(true);
+        return;
+      }
+
+      setLoadingWarehouse(true);
+      try {
+        const profile = await getOrCreateUserProfile({
+          uid: fbUser.uid,
+          displayName: fbUser.displayName,
+          email: fbUser.email,
+          photoURL: fbUser.photoURL,
+        });
+        setUserProfile(profile);
+
+        const list = await listUserWarehouses(fbUser.uid);
+        setWarehouses(list);
+
+        let chosen: Warehouse | null = null;
+        if (profile.activeWarehouseId) {
+          chosen = list.find((w) => w.id === profile.activeWarehouseId) || null;
+          if (!chosen) {
+            chosen = await getWarehouseById(profile.activeWarehouseId);
+            if (chosen && !list.some((w) => w.id === chosen!.id)) {
+              setWarehouses([chosen, ...list]);
+            }
+          }
+        }
+        if (!chosen && list.length === 1) {
+          chosen = list[0];
+          await setActiveWarehouse(fbUser.uid, chosen.id);
+        }
+        setActiveWarehouseState(chosen);
+      } catch (err) {
+        notify('error', parseFirestoreErrorMessage(err));
+      } finally {
+        setLoadingWarehouse(false);
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, [notify]);
+
+  // Subscribe to active warehouse medicines (live sync, bounded at 500)
+  const warehouseId = activeWarehouse?.id || null;
+  useEffect(() => {
+    if (!authReady || !userProfile || !warehouseId) return;
+    setLoadingMedicines(true);
+    const unsub = subscribeMedicines(
+      warehouseId,
+      (items) => {
+        setMedicines(items);
+        setLoadingMedicines(false);
+      },
+      (err) => {
+        setLoadingMedicines(false);
+        notify('error', parseFirestoreErrorMessage(err));
+      },
+      500
+    );
+    return unsub;
+  }, [authReady, userProfile, warehouseId, notify]);
+
+  // Subscribe to recent stock movements (limited to 30 to conserve Firestore reads)
+  useEffect(() => {
+    if (!authReady || !userProfile || !warehouseId) return;
+    const unsub = subscribeRecentMovements(
+      warehouseId,
+      MOVEMENT_PAGE_SIZE,
+      (items, lastDoc) => {
+        setMovements(items);
+        setMovementCursor(lastDoc);
+        setHasMoreMovements(items.length === MOVEMENT_PAGE_SIZE);
+      },
+      () => {
+        // Fallback one-time fetch if index missing
+        void fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE).then((res) => {
+          setMovements(res.items);
+          setMovementCursor(res.lastDoc);
+          setHasMoreMovements(res.hasMore);
+        }).catch((e) => notify('error', parseFirestoreErrorMessage(e)));
+      }
+    );
+    return unsub;
+  }, [authReady, userProfile, warehouseId, movementsReloadTick, notify]);
+
+  // Initial paginated invoices load (one-time getDocs to save read quota)
+  const refreshInvoices = useCallback(async () => {
+    if (!warehouseId) return;
+    try {
+      const res = await fetchInvoicesPage(warehouseId, INVOICE_PAGE_SIZE);
+      setInvoices(res.items);
+      setInvoiceCursor(res.lastDoc);
+      setHasMoreInvoices(res.hasMore);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  }, [warehouseId, notify]);
+
+  useEffect(() => {
+    if (!authReady || !userProfile || !warehouseId) return;
+    void refreshInvoices();
+  }, [authReady, userProfile, warehouseId, refreshInvoices]);
+
+  const loadMoreMovements = async () => {
+    if (!warehouseId || !movementCursor) return;
+    setLoadingMoreMovements(true);
+    try {
+      const res = await fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE, movementCursor);
+      setMovements((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...res.items.filter((i) => !seen.has(i.id))];
+      });
+      setMovementCursor(res.lastDoc);
+      setHasMoreMovements(res.hasMore);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    } finally {
+      setLoadingMoreMovements(false);
+    }
+  };
+
+  const loadMoreInvoices = async () => {
+    if (!warehouseId || !invoiceCursor) return;
+    try {
+      const res = await fetchInvoicesPage(warehouseId, INVOICE_PAGE_SIZE, invoiceCursor);
+      setInvoices((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...res.items.filter((i) => !seen.has(i.id))];
+      });
+      setInvoiceCursor(res.lastDoc);
+      setHasMoreInvoices(res.hasMore);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  // Auth actions
+  const handleSignIn = async () => {
+    setLoginLoading(true);
+    setLoginError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setLoginError(msg);
+      }
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  // Warehouse actions
+  const handleSelectWarehouse = async (wh: Warehouse) => {
+    if (!userProfile) return;
+    try {
+      await setActiveWarehouse(userProfile.userId, wh.id);
+      setActiveWarehouseState(wh);
+      setUserProfile({ ...userProfile, activeWarehouseId: wh.id });
+      notify('success', `Gudang aktif: ${wh.name}`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  const handleCreateWarehouse = async (name: string) => {
+    if (!userProfile) return;
+    const wh = await createWarehouse(userProfile.userId, name);
+    setWarehouses((prev) => [wh, ...prev]);
+    setActiveWarehouseState(wh);
+    setUserProfile({ ...userProfile, activeWarehouseId: wh.id });
+    notify('success', `Gudang "${wh.name}" berhasil dibuat.`);
+  };
+
+  const handleJoinWarehouse = async (code: string) => {
+    if (!userProfile) return;
+    const wh = await joinWarehouseByCode(userProfile.userId, code);
+    setWarehouses((prev) => (prev.some((w) => w.id === wh.id) ? prev : [wh, ...prev]));
+    setActiveWarehouseState(wh);
+    setUserProfile({ ...userProfile, activeWarehouseId: wh.id });
+    notify('success', `Berhasil bergabung ke gudang "${wh.name}".`);
+  };
+
+  // Medicine CRUD
+  const handleSaveMedicine = async (
+    data: Omit<Medicine, 'id' | 'createdAt' | 'updatedAt' | '_stockKey'>,
+    existingId?: string,
+    existingStockKey?: 'stock' | 'stok'
+  ) => {
+    if (!warehouseId || !userProfile) return;
+    await saveMedicine(
+      warehouseId,
+      data,
+      existingId,
+      existingStockKey,
+      { uid: userProfile.userId, name: userProfile.displayName }
+    );
+    notify('success', existingId ? `Perubahan "${data.name}" disimpan.` : `"${data.name}" ditambahkan ke gudang.`);
+  };
+
+  const handleDeleteMedicine = async (med: Medicine) => {
+    if (!warehouseId) return;
+    try {
+      await removeMedicine(warehouseId, med.id);
+      notify('success', `"${med.name}" dihapus dari gudang.`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  const handleQuickAdjust = async (med: Medicine, delta: number, reason: string) => {
+    if (!warehouseId || !userProfile) return;
+    try {
+      await quickAdjustStock(warehouseId, med, delta, {
+        type: 'ADJUST',
+        reason,
+        user: { uid: userProfile.userId, name: userProfile.displayName },
+      });
+      notify('success', `Stok ${med.name} diperbarui (${delta > 0 ? `+${delta}` : delta}).`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  const handleOpname = async (med: Medicine, physicalStock: number, reason: string) => {
+    if (!warehouseId || !userProfile) return;
+    const delta = Number((physicalStock - med.stock).toFixed(4));
+    if (delta === 0) {
+      notify('info', `Stok ${med.name} sudah sesuai.`);
+      return;
+    }
+    try {
+      await quickAdjustStock(warehouseId, med, delta, {
+        type: 'OPNAME',
+        reason,
+        user: { uid: userProfile.userId, name: userProfile.displayName },
+      });
+      notify('success', `Opname ${med.name}: ${med.stock} → ${physicalStock} ${med.unit}.`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  // 2-step AI Invoice Commit
+  const handleCommitInvoice = async (
+    invoice: Omit<InvoiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    items: InvoiceItem[]
+  ) => {
+    if (!warehouseId || !userProfile) return;
+    try {
+      const invId = await saveInvoice(warehouseId, invoice);
+
+      for (const item of items) {
+        const qty = Math.max(0, Number(item.quantity) || 0);
+        if (qty <= 0) continue;
+
+        const existing = item.matchedMedicineId
+          ? medicines.find((m) => m.id === item.matchedMedicineId)
+          : undefined;
+
+        const newBatch = {
+          id: makeId('b'),
+          batchNumber: item.batchNumber || invoice.invoiceNumber,
+          expiryDate: item.expiryDate || '',
+          quantity: qty,
+          buyPrice: item.buyPrice,
+          supplier: invoice.supplierName,
+          invoiceNumber: invoice.invoiceNumber,
+          receivedAt: invoice.invoiceDate,
+        };
+
+        if (existing) {
+          const mergedBatches = sortBatchesFEFO([...(existing.batches || []), newBatch]);
+          const nextStock = Number(((existing.stock || 0) + qty).toFixed(4));
+          const pricing = calculateMedicinePricing({
+            buyPrice: item.buyPrice || existing.buyPrice,
+            buyDiscountPercent: item.discountPercent ?? existing.buyDiscountPercent,
+            includeTax11: invoice.hasPpn11,
+            marginPercent: existing.marginPercent || 25,
+            unitsPerPack: item.unitsPerPack || existing.unitsPerPack || 1,
+            hasCustomSellPrice: existing.hasCustomSellPrice,
+            sellPrice: existing.sellPrice,
+            hasCustomRetailPrice: existing.hasCustomRetailPrice,
+            retailSellPrice: existing.retailSellPrice,
+          });
+
+          await saveMedicine(
+            warehouseId,
+            {
+              ...existing,
+              stock: nextStock,
+              buyPrice: item.buyPrice || existing.buyPrice,
+              buyDiscountPercent: item.discountPercent ?? existing.buyDiscountPercent,
+              includeTax11: invoice.hasPpn11,
+              sellPrice: pricing.finalSellPrice,
+              retailSellPrice: pricing.finalRetailSellPrice,
+              unitsPerPack: item.unitsPerPack || existing.unitsPerPack || 1,
+              retailUnitName: item.retailUnitName || existing.retailUnitName || 'Strip',
+              supplier: invoice.supplierName || existing.supplier,
+              pbfDiscountStatus: item.discountPercent > 0 ? 'ACTIVE' : existing.pbfDiscountStatus,
+              pbfDiscountPercent: item.discountPercent || existing.pbfDiscountPercent,
+              pbfHnaPerUnit: pricing.effectiveCostPerPack,
+              pbfDiscountSupplier: invoice.supplierName,
+              batches: mergedBatches,
+            },
+            existing.id,
+            existing._stockKey
+          );
+
+          await recordStockMovement(warehouseId, {
+            medicineId: existing.id,
+            medicineName: existing.name,
+            type: 'IN',
+            quantityDelta: qty,
+            quantityBefore: existing.stock,
+            quantityAfter: nextStock,
+            unit: item.unit || existing.unit,
+            batchNumber: newBatch.batchNumber,
+            expiryDate: newBatch.expiryDate,
+            unitPrice: item.buyPrice,
+            totalPrice: item.subtotal,
+            supplier: invoice.supplierName,
+            invoiceNumber: invoice.invoiceNumber,
+            reason: `Faktur PBF ${invoice.invoiceNumber}`,
+            performedBy: userProfile.displayName,
+            performedByUid: userProfile.userId,
+          });
+        } else {
+          const pricing = calculateMedicinePricing({
+            buyPrice: item.buyPrice,
+            buyDiscountPercent: item.discountPercent || 0,
+            includeTax11: invoice.hasPpn11,
+            marginPercent: 25,
+            unitsPerPack: Math.max(1, item.unitsPerPack || 1),
+            hasCustomSellPrice: false,
+            sellPrice: 0,
+            hasCustomRetailPrice: false,
+            retailSellPrice: 0,
+          });
+
+          await saveMedicine(
+            warehouseId,
+            {
+              name: item.name,
+              category: item.category || 'Obat Bebas',
+              manufacturer: item.manufacturer || '',
+              supplier: invoice.supplierName,
+              unit: item.unit || 'Box',
+              stock: qty,
+              minStock: 5,
+              buyPrice: item.buyPrice,
+              buyDiscountPercent: item.discountPercent || 0,
+              includeTax11: invoice.hasPpn11,
+              marginPercent: 25,
+              sellPrice: pricing.finalSellPrice,
+              hasCustomSellPrice: false,
+              unitsPerPack: Math.max(1, item.unitsPerPack || 1),
+              retailUnitName: item.retailUnitName || 'Strip',
+              retailSellPrice: pricing.finalRetailSellPrice,
+              hasCustomRetailPrice: false,
+              pbfDiscountStatus: item.discountPercent > 0 ? 'ACTIVE' : 'NONE',
+              pbfDiscountPercent: item.discountPercent || 0,
+              pbfHnaPerUnit: pricing.effectiveCostPerPack,
+              pbfDiscountSupplier: invoice.supplierName,
+              batches: [newBatch],
+            },
+            undefined,
+            'stock',
+            { uid: userProfile.userId, name: userProfile.displayName },
+            `Faktur PBF ${invoice.invoiceNumber}`
+          );
+        }
+      }
+
+      setInvoices((prev) => [
+        { ...invoice, id: invId, createdAt: Date.now(), updatedAt: Date.now() },
+        ...prev,
+      ]);
+      notify('success', `Faktur ${invoice.invoiceNumber} & ${items.length} item berhasil masuk ke gudang.`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const handleToggleInvoiceStatus = async (inv: InvoiceRecord, nextStatus: InvoicePaymentStatus) => {
+    if (!warehouseId) return;
+    try {
+      const { updateInvoicePaymentStatus } = await import('./lib/firestoreRepo');
+      await updateInvoicePaymentStatus(warehouseId, inv.id, nextStatus);
+      setInvoices((prev) =>
+        prev.map((i) =>
+          i.id === inv.id
+            ? { ...i, paymentStatus: nextStatus, paidAt: nextStatus === 'PAID' ? new Date().toISOString() : null }
+            : i
+        )
+      );
+      notify('success', `Status faktur ${inv.invoiceNumber}: ${nextStatus === 'PAID' ? 'Lunas' : 'Belum lunas'}.`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  const handleDeleteInvoice = async (inv: InvoiceRecord) => {
+    if (!warehouseId) return;
+    try {
+      await deleteInvoice(warehouseId, inv.id);
+      setInvoices((prev) => prev.filter((i) => i.id !== inv.id));
+      notify('success', `Arsip faktur ${inv.invoiceNumber} dihapus.`);
+    } catch (err) {
+      notify('error', parseFirestoreErrorMessage(err));
+    }
+  };
+
+  // POS Checkout
+  const handlePOSCheckout = async (payload: {
+    cart: CartItem[];
+    paymentMethod: PosReceipt['paymentMethod'];
+    customerName: string;
+    discount: number;
+    cashReceived: number;
+    changeAmount: number;
+    receiptNumber: string;
+  }) => {
+    if (!warehouseId || !userProfile) return;
+    const saleGroupId = makeId('sale');
+
+    for (const item of payload.cart) {
+      const med = medicines.find((m) => m.id === item.medicineId);
+      if (!med) continue;
+      const deductPacks = item.isRetail
+        ? item.quantity / Math.max(1, item.unitsPerPack)
+        : item.quantity;
+      const before = Number(med.stock) || 0;
+      const after = Math.max(0, Number((before - deductPacks).toFixed(4)));
+      const { batches: updatedBatches, usedBatch, usedExpiry } = deductBatchesFEFO(
+        med.batches || [],
+        deductPacks
+      );
+
+      await saveMedicine(
+        warehouseId,
+        {
+          ...med,
+          stock: after,
+          batches: updatedBatches,
+        },
+        med.id,
+        med._stockKey
+      );
+
+      await recordStockMovement(warehouseId, {
+        medicineId: med.id,
+        medicineName: med.name,
+        type: 'SALE',
+        quantityDelta: -Number(deductPacks.toFixed(4)),
+        quantityBefore: before,
+        quantityAfter: after,
+        unit: item.isRetail ? `${item.unitLabel} (ecer)` : med.unit,
+        batchNumber: usedBatch || item.batchNumber || '',
+        expiryDate: usedExpiry || item.expiryDate || '',
+        unitPrice: item.unitPrice,
+        totalPrice: item.unitPrice * item.quantity,
+        saleGroupId,
+        receiptNumber: payload.receiptNumber,
+        paymentMethod: payload.paymentMethod,
+        customerName: payload.customerName,
+        cashReceived: payload.cashReceived,
+        changeAmount: payload.changeAmount,
+        isRetail: item.isRetail,
+        unitsSold: item.quantity,
+        reason: `Penjualan POS ${payload.receiptNumber}`,
+        performedBy: userProfile.displayName,
+        performedByUid: userProfile.userId,
+      });
+    }
+  };
+
+  // Alert badges for sidebar
+  const { edAlertCount, lowStockCount } = useMemo(() => {
+    let ed = 0;
+    let low = 0;
+    for (const m of medicines) {
+      if ((Number(m.stock) || 0) <= (Number(m.minStock) || 0)) low += 1;
+      const st = getExpiryStatus(getEarliestBatch(m)?.expiryDate);
+      if (st === 'EXPIRED' || st === 'CRITICAL_30' || st === 'WARNING_90') ed += 1;
+    }
+    return { edAlertCount: ed, lowStockCount: low };
+  }, [medicines]);
+
+  // Loading gate
+  if (!authReady || loadingWarehouse) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 gap-3">
+        <Loader2 className="w-7 h-7 animate-spin text-emerald-700 dark:text-emerald-400" />
+        <p className="text-sm font-medium">Menyiapkan ApotekKu...</p>
+      </div>
+    );
+  }
+
+  // Unauthenticated gate
+  if (!userProfile) {
+    return (
+      <>
+        <LoginView onSignIn={handleSignIn} loading={loginLoading} error={loginError} />
+        <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
+      </>
+    );
+  }
+
+  // Warehouse selection / onboarding gate
+  if (!activeWarehouse) {
+    return (
+      <>
+        <WarehouseOnboarding
+          displayName={userProfile.displayName}
+          warehouses={warehouses}
+          onSelect={handleSelectWarehouse}
+          onCreate={handleCreateWarehouse}
+          onJoin={handleJoinWarehouse}
+          onSignOut={handleSignOut}
+        />
+        <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <AppShell
+        activeView={activeView}
+        onNavigate={setActiveView}
+        user={userProfile}
+        warehouse={activeWarehouse}
+        warehouses={warehouses}
+        onSwitchWarehouse={(wh) => void handleSelectWarehouse(wh)}
+        onSignOut={() => void handleSignOut()}
+        edAlertCount={edAlertCount}
+        lowStockCount={lowStockCount}
+      >
+        {activeView === 'dashboard' && (
+          <DashboardView
+            medicines={medicines}
+            invoices={invoices}
+            warehouseName={activeWarehouse.name}
+            loading={loadingMedicines}
+            onNavigate={setActiveView}
+            onAddMedicine={() => {
+              setEditingMed(null);
+              setPrefillScan(null);
+              setMedModalOpen(true);
+            }}
+          />
+        )}
+
+        {activeView === 'inventory' && (
+          <InventoryView
+            medicines={medicines}
+            warehouseName={activeWarehouse.name}
+            loading={loadingMedicines}
+            onAdd={() => {
+              setEditingMed(null);
+              setPrefillScan(null);
+              setMedModalOpen(true);
+            }}
+            onEdit={(med) => {
+              setEditingMed(med);
+              setPrefillScan(null);
+              setMedModalOpen(true);
+            }}
+            onDelete={handleDeleteMedicine}
+            onQuickAdjust={handleQuickAdjust}
+            onOpenScan={() => setActiveView('scan')}
+          />
+        )}
+
+        {activeView === 'scan' && (
+          <AIScanView
+            medicines={medicines}
+            invoices={invoices}
+            hasMoreInvoices={hasMoreInvoices}
+            onLoadMoreInvoices={loadMoreInvoices}
+            onCommitInvoice={handleCommitInvoice}
+            onToggleInvoiceStatus={handleToggleInvoiceStatus}
+            onDeleteInvoice={handleDeleteInvoice}
+            onUsePackagingScan={(scan) => {
+              setEditingMed(null);
+              setPrefillScan(scan);
+              setMedModalOpen(true);
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'suppliers' && (
+          <SuppliersView
+            warehouseId={activeWarehouse.id}
+            warehouseName={activeWarehouse.name}
+            medicines={medicines}
+            invoices={invoices}
+            pharmacistName={userProfile.displayName}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'monitor' && (
+          <MonitorView
+            medicines={medicines}
+            onSaveOpname={handleOpname}
+            onNavigateSuppliers={() => setActiveView('suppliers')}
+          />
+        )}
+
+        {activeView === 'reports' && (
+          <ReportsView
+            warehouseName={activeWarehouse.name}
+            medicines={medicines}
+            movements={movements}
+            hasMoreMovements={hasMoreMovements}
+            loadingMore={loadingMoreMovements}
+            onLoadMore={loadMoreMovements}
+            onRefresh={() => {
+              setMovementsReloadTick((t) => t + 1);
+              void refreshInvoices();
+            }}
+          />
+        )}
+
+        {activeView === 'pos' && (
+          <POSView
+            warehouseId={activeWarehouse.id}
+            warehouseName={activeWarehouse.name}
+            cashierName={userProfile.displayName}
+            medicines={medicines}
+            onCheckout={handlePOSCheckout}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'sync' && (
+          <SyncView
+            user={userProfile}
+            warehouse={activeWarehouse}
+            warehouses={warehouses}
+            onSwitchWarehouse={handleSelectWarehouse}
+            onCreateWarehouse={handleCreateWarehouse}
+            onJoinWarehouse={handleJoinWarehouse}
+            onInviteRegenerated={(code) => {
+              setActiveWarehouseState((prev) => (prev ? { ...prev, inviteCode: code } : prev));
+              setWarehouses((prev) =>
+                prev.map((w) => (w.id === activeWarehouse.id ? { ...w, inviteCode: code } : w))
+              );
+            }}
+            onNotify={notify}
+          />
+        )}
+      </AppShell>
+
+      {medModalOpen && (
+        <MedicineFormModal
+          initial={editingMed}
+          prefillScan={prefillScan}
+          onClose={() => {
+            setMedModalOpen(false);
+            setEditingMed(null);
+            setPrefillScan(null);
+          }}
+          onSave={handleSaveMedicine}
+        />
+      )}
+
+      <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ApotekKuApp />
+    </ErrorBoundary>
+  );
+}

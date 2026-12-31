@@ -1,0 +1,6 @@
+{
+  "name": "ApotekKu",
+  "description": "Aplikasi manajemen apotek, gudang obat FEFO, scan faktur AI, supplier PBF, dan kasir POS terhubung real-time ke Firebase.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

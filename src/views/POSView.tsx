@@ -1,0 +1,828 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Barcode,
+  Plus,
+  Minus,
+  Trash2,
+  Printer,
+  CheckCircle2,
+  History,
+  ShoppingCart,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  calculateMedicinePricing,
+  formatIDR,
+  formatNumber,
+  getEarliestBatch,
+  makeId,
+} from '../lib/pricing';
+import type { CartItem, Medicine, PosReceipt, ShiftSession } from '../types/apotek';
+
+function loadReceipts(warehouseId: string): PosReceipt[] {
+  try {
+    const raw = localStorage.getItem(`apotekku_receipts_${warehouseId}`);
+    return raw ? (JSON.parse(raw) as PosReceipt[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveReceipts(warehouseId: string, list: PosReceipt[]): void {
+  try {
+    localStorage.setItem(`apotekku_receipts_${warehouseId}`, JSON.stringify(list.slice(0, 200)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadShift(warehouseId: string): ShiftSession | null {
+  try {
+    const raw = localStorage.getItem(`apotekku_shift_${warehouseId}`);
+    return raw ? (JSON.parse(raw) as ShiftSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveShift(warehouseId: string, shift: ShiftSession | null): void {
+  try {
+    if (!shift) localStorage.removeItem(`apotekku_shift_${warehouseId}`);
+    else localStorage.setItem(`apotekku_shift_${warehouseId}`, JSON.stringify(shift));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export const POSView: React.FC<{
+  warehouseId: string;
+  warehouseName: string;
+  cashierName: string;
+  medicines: Medicine[];
+  onCheckout: (payload: {
+    cart: CartItem[];
+    paymentMethod: PosReceipt['paymentMethod'];
+    customerName: string;
+    discount: number;
+    cashReceived: number;
+    changeAmount: number;
+    receiptNumber: string;
+  }) => Promise<void>;
+  onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
+}> = ({ warehouseId, warehouseName, cashierName, medicines, onCheckout, onNotify }) => {
+  const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
+  const [search, setSearch] = useState('');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [customerName, setCustomerName] = useState('Umum');
+  const [paymentMethod, setPaymentMethod] = useState<PosReceipt['paymentMethod']>('TUNAI');
+  const [discountInput, setDiscountInput] = useState('0');
+  const [cashInput, setCashInput] = useState('');
+  const [processing, setProcessing] = useState(false);
+
+  const [receipts, setReceipts] = useState<PosReceipt[]>(() => loadReceipts(warehouseId));
+  const [printReceipt, setPrintReceipt] = useState<PosReceipt | null>(null);
+  const [shift, setShift] = useState<ShiftSession | null>(() => loadShift(warehouseId));
+  const [openingCash, setOpeningCash] = useState('200000');
+
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setReceipts(loadReceipts(warehouseId));
+    setShift(loadShift(warehouseId));
+  }, [warehouseId]);
+
+  // Keep scanner focus ready when switching back to cashier
+  useEffect(() => {
+    if (tab === 'cashier') {
+      searchRef.current?.focus();
+    }
+  }, [tab]);
+
+  const filteredMedicines = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return medicines.slice(0, 60);
+    return medicines
+      .filter((m) =>
+        [m.name, m.genericName, m.barcode, m.manufacturer]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 60);
+  }, [medicines, search]);
+
+  const addToCart = (med: Medicine, isRetail: boolean) => {
+    const calc = calculateMedicinePricing(med);
+    const key = `${med.id}__${isRetail ? 'retail' : 'pack'}`;
+    const unitLabel = isRetail ? med.retailUnitName || 'Strip' : med.unit || 'Box';
+    const unitPrice = isRetail ? calc.finalRetailSellPrice : calc.finalSellPrice;
+    const costEstimate = isRetail ? calc.effectiveCostPerRetail : calc.effectiveCostPerPack;
+    const earliest = getEarliestBatch(med);
+
+    if (med.stock <= 0) {
+      onNotify('error', `Stok ${med.name} habis.`);
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((c) => c.key === key);
+      if (existing) {
+        return prev.map((c) => (c.key === key ? { ...c, quantity: c.quantity + 1 } : c));
+      }
+      return [
+        ...prev,
+        {
+          key,
+          medicineId: med.id,
+          name: med.name,
+          unitLabel,
+          isRetail,
+          unitsPerPack: Math.max(1, med.unitsPerPack || 1),
+          unitPrice: Math.round(unitPrice),
+          costEstimate: Math.round(costEstimate),
+          quantity: 1,
+          maxStockPacks: med.stock,
+          batchNumber: earliest?.batchNumber,
+          expiryDate: earliest?.expiryDate,
+        },
+      ];
+    });
+  };
+
+  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const code = search.trim().toLowerCase();
+    if (!code) return;
+    const exactBarcode = medicines.find((m) => (m.barcode || '').toLowerCase() === code);
+    if (exactBarcode) {
+      e.preventDefault();
+      addToCart(exactBarcode, false);
+      setSearch('');
+      onNotify('success', `Scan: ${exactBarcode.name} ditambahkan.`);
+      return;
+    }
+    if (filteredMedicines.length === 1) {
+      e.preventDefault();
+      addToCart(filteredMedicines[0], false);
+      setSearch('');
+    }
+  };
+
+  const updateCartQty = (key: string, qty: number) => {
+    if (qty <= 0) {
+      setCart((prev) => prev.filter((c) => c.key !== key));
+      return;
+    }
+    setCart((prev) => prev.map((c) => (c.key === key ? { ...c, quantity: qty } : c)));
+  };
+
+  const subtotal = useMemo(
+    () => cart.reduce((s, c) => s + c.unitPrice * c.quantity, 0),
+    [cart]
+  );
+  const discount = Math.max(0, Math.min(subtotal, Number(discountInput) || 0));
+  const total = Math.max(0, subtotal - discount);
+  const cashReceived = paymentMethod === 'TUNAI' ? Number(cashInput) || 0 : total;
+  const changeAmount = paymentMethod === 'TUNAI' ? Math.max(0, cashReceived - total) : 0;
+
+  const canCheckout =
+    cart.length > 0 &&
+    !processing &&
+    (paymentMethod !== 'TUNAI' || cashReceived >= total);
+
+  const handlePay = async () => {
+    if (!canCheckout) return;
+    setProcessing(true);
+    try {
+      const receiptNumber = `TRX-${new Date()
+        .toISOString()
+        .slice(2, 10)
+        .replace(/-/g, '')}-${String(Date.now()).slice(-4)}`;
+
+      await onCheckout({
+        cart,
+        paymentMethod,
+        customerName: customerName.trim() || 'Umum',
+        discount,
+        cashReceived,
+        changeAmount,
+        receiptNumber,
+      });
+
+      const receipt: PosReceipt = {
+        id: makeId('rcp'),
+        receiptNumber,
+        createdAt: Date.now(),
+        cashierName,
+        customerName: customerName.trim() || 'Umum',
+        paymentMethod,
+        items: cart.map((c) => ({
+          medicineId: c.medicineId,
+          name: c.name,
+          unitLabel: c.unitLabel,
+          isRetail: c.isRetail,
+          quantity: c.quantity,
+          unitPrice: c.unitPrice,
+          subtotal: c.unitPrice * c.quantity,
+        })),
+        subtotal,
+        discount,
+        total,
+        cashReceived,
+        changeAmount,
+      };
+
+      const nextReceipts = [receipt, ...receipts];
+      setReceipts(nextReceipts);
+      saveReceipts(warehouseId, nextReceipts);
+      setPrintReceipt(receipt);
+      setCart([]);
+      setCashInput('');
+      setDiscountInput('0');
+      setCustomerName('Umum');
+      onNotify('success', `Transaksi ${receiptNumber} berhasil disimpan.`);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  // Shift recap calculations
+  const shiftStats = useMemo(() => {
+    const startMs = shift?.openedAt || new Date().setHours(0, 0, 0, 0);
+    const relevant = receipts.filter((r) => r.createdAt >= startMs);
+    let cashTotal = 0;
+    let nonCashTotal = 0;
+    for (const r of relevant) {
+      if (r.paymentMethod === 'TUNAI') cashTotal += r.total;
+      else nonCashTotal += r.total;
+    }
+    return {
+      count: relevant.length,
+      cashTotal,
+      nonCashTotal,
+      grandTotal: cashTotal + nonCashTotal,
+      expectedDrawer: (shift?.openingCash || 0) + cashTotal,
+    };
+  }, [receipts, shift]);
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header + Mode Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            Point of Sale Desktop &middot; Mendukung Barcode USB
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Kasir Apotek
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs w-fit">
+          {(
+            [
+              ['cashier', 'Kasir', ShoppingCart],
+              ['history', `Riwayat (${receipts.length})`, History],
+              ['shift', 'Rekap Shift', Wallet],
+            ] as const
+          ).map(([k, label, Icon]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer ${
+                tab === k
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* CASHIER TAB (Wide-screen 2-column POS) */}
+      {tab === 'cashier' && (
+        <div className="grid lg:grid-cols-12 gap-5 items-start">
+          {/* Left: Product search + catalog */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="relative">
+              <Barcode className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleBarcodeEnter}
+                placeholder="Scan barcode USB atau ketik nama obat lalu tekan Enter..."
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-11 pr-4 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5 max-h-[calc(100vh-260px)] overflow-y-auto pr-1">
+              {filteredMedicines.map((med) => {
+                const calc = calculateMedicinePricing(med);
+                const outOfStock = med.stock <= 0;
+                const canRetail = med.unitsPerPack > 1;
+                return (
+                  <div
+                    key={med.id}
+                    className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 ${
+                      outOfStock ? 'opacity-55' : ''
+                    }`}
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
+                        {med.name}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        Stok: {formatNumber(med.stock)} {med.unit}
+                        {canRetail ? ` (${formatNumber(med.stock * med.unitsPerPack)} ${med.retailUnitName})` : ''}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={outOfStock}
+                        onClick={() => addToCart(med, false)}
+                        className="flex-1 px-2.5 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                          {med.unit}
+                        </span>
+                        <span className="block font-mono text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                          {formatIDR(calc.finalSellPrice)}
+                        </span>
+                      </button>
+                      {canRetail && (
+                        <button
+                          type="button"
+                          disabled={outOfStock}
+                          onClick={() => addToCart(med, true)}
+                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                            Ecer {med.retailUnitName}
+                          </span>
+                          <span className="block font-mono text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                            {formatIDR(calc.finalRetailSellPrice)}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredMedicines.length === 0 && (
+                <div className="sm:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500">
+                  Obat tidak ditemukan di katalog gudang.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Cart & Payment */}
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-20">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="font-display font-bold text-slate-900 dark:text-slate-100">
+                Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)} item)
+              </h3>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCart([])}
+                  className="text-xs text-slate-500 hover:text-rose-600 cursor-pointer"
+                >
+                  Kosongkan
+                </button>
+              )}
+            </div>
+
+            {cart.length === 0 ? (
+              <div className="py-10 text-center text-sm text-slate-400">
+                Pilih obat atau scan barcode untuk memulai transaksi.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto pr-1">
+                {cart.map((item) => (
+                  <div key={item.key} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {item.name}
+                      </p>
+                      <p className="font-mono text-slate-500 tabular-nums">
+                        {formatIDR(item.unitPrice)} / {item.unitLabel}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(item.key, item.quantity - 1)}
+                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        value={item.quantity}
+                        onChange={(e) => updateCartQty(item.key, Number(e.target.value) || 1)}
+                        className="w-10 text-center font-mono font-semibold tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-transparent py-0.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(item.key, item.quantity + 1)}
+                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(item.key, 0)}
+                        className="ml-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="w-20 text-right font-mono font-bold tabular-nums shrink-0">
+                      {formatIDR(item.unitPrice * item.quantity)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Payment controls */}
+            <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-500 mb-1">Pelanggan</label>
+                  <input
+                    type="text"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-500 mb-1">Diskon (Rp)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={discountInput}
+                    onChange={(e) => setDiscountInput(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-500 mb-1">Metode Pembayaran</label>
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                  {(['TUNAI', 'QRIS', 'TRANSFER', 'DEBIT'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPaymentMethod(m)}
+                      className={`py-1.5 rounded-md font-semibold cursor-pointer ${
+                        paymentMethod === m
+                          ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 p-3 space-y-1.5 font-mono tabular-nums">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                  <span>Subtotal</span>
+                  <span>{formatIDR(subtotal)}</span>
+                </div>
+                {discount > 0 && (
+                  <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                    <span>Diskon</span>
+                    <span>-{formatIDR(discount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-base font-bold text-slate-900 dark:text-slate-100 pt-1 border-t border-slate-200 dark:border-slate-700">
+                  <span>Total</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">{formatIDR(total)}</span>
+                </div>
+              </div>
+
+              {paymentMethod === 'TUNAI' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-slate-600 dark:text-slate-400 font-medium">Uang Diterima</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={cashInput}
+                      onChange={(e) => setCashInput(e.target.value)}
+                      placeholder={String(total)}
+                      className="w-36 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[total, 20000, 50000, 100000].map((amt, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setCashInput(String(amt))}
+                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[11px] tabular-nums cursor-pointer"
+                      >
+                        {i === 0 ? 'Uang Pas' : formatIDR(amt)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex justify-between text-sm font-mono font-bold pt-1">
+                    <span className="text-slate-600 dark:text-slate-400">Kembalian</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatIDR(changeAmount)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!canCheckout}
+                onClick={() => void handlePay()}
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{processing ? 'Memproses...' : `Bayar & Cetak Struk (${formatIDR(total)})`}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HISTORY TAB */}
+      {tab === 'history' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          {receipts.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              Belum ada transaksi kasir pada perangkat ini.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-semibold">No. Struk</th>
+                    <th className="text-left px-3 py-3 font-semibold">Waktu</th>
+                    <th className="text-left px-3 py-3 font-semibold">Pelanggan / Kasir</th>
+                    <th className="text-left px-3 py-3 font-semibold">Bayar</th>
+                    <th className="text-right px-3 py-3 font-semibold">Total</th>
+                    <th className="text-right px-4 py-3 font-semibold">Struk</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {receipts.map((r) => (
+                    <tr key={r.id}>
+                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {r.receiptNumber}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {new Date(r.createdAt).toLocaleString('id-ID')}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {r.customerName} &middot; <span className="text-slate-500">{r.cashierName}</span>
+                      </td>
+                      <td className="px-3 py-2.5 font-medium">{r.paymentMethod}</td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums">
+                        {formatIDR(r.total)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setPrintReceipt(r)}
+                          className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Cetak</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SHIFT RECAP TAB */}
+      {tab === 'shift' && (
+        <div className="max-w-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                  {shift ? 'Shift Sedang Berjalan' : 'Belum Ada Shift Terbuka'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {shift
+                    ? `Dibuka ${new Date(shift.openedAt).toLocaleString('id-ID')} oleh ${shift.cashierName}`
+                    : 'Mulai shift untuk mencatat modal kas awal dan memantau selisih laci kas.'}
+                </p>
+              </div>
+              {shift ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveShift(warehouseId, null);
+                    setShift(null);
+                    onNotify('info', `Shift ditutup. Total penjualan: ${formatIDR(shiftStats.grandTotal)}`);
+                  }}
+                  className="px-4 py-2 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer"
+                >
+                  Tutup Shift
+                </button>
+              ) : null}
+            </div>
+
+            {!shift ? (
+              <div className="flex flex-col sm:flex-row gap-3 items-end">
+                <div className="flex-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Modal Kas Awal Laci (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={openingCash}
+                    onChange={(e) => setOpeningCash(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-sm tabular-nums"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s: ShiftSession = {
+                      id: makeId('shift'),
+                      openedAt: Date.now(),
+                      cashierName,
+                      openingCash: Math.max(0, Number(openingCash) || 0),
+                    };
+                    setShift(s);
+                    saveShift(warehouseId, s);
+                    onNotify('success', 'Shift kasir dibuka.');
+                  }}
+                  className="px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Buka Shift
+                </button>
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                  <p className="text-slate-500">Modal Kas Awal</p>
+                  <p className="mt-1 font-mono text-lg font-bold tabular-nums">
+                    {formatIDR(shift.openingCash)}
+                  </p>
+                </div>
+                <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                  <p className="text-slate-500">Total Transaksi ({shiftStats.count})</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {formatIDR(shiftStats.grandTotal)}
+                  </p>
+                </div>
+                <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                  <p className="text-slate-500">Penjualan Tunai</p>
+                  <p className="mt-1 font-mono text-lg font-bold tabular-nums">
+                    {formatIDR(shiftStats.cashTotal)}
+                  </p>
+                </div>
+                <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                  <p className="text-slate-500">Penjualan Non-Tunai (QRIS/Transfer/Debit)</p>
+                  <p className="mt-1 font-mono text-lg font-bold tabular-nums">
+                    {formatIDR(shiftStats.nonCashTotal)}
+                  </p>
+                </div>
+                <div className="sm:col-span-2 p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30">
+                  <p className="text-emerald-800 dark:text-emerald-300 font-medium">
+                    Estimasi Kas Fisik Seharusnya di Laci (Modal + Tunai)
+                  </p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    {formatIDR(shiftStats.expectedDrawer)}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* THERMAL RECEIPT MODAL (80mm print-ready via browser dialog) */}
+      {printReceipt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Pratinjau Struk Thermal
+              </span>
+              <button
+                type="button"
+                onClick={() => setPrintReceipt(null)}
+                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100 dark:bg-slate-950">
+              <div
+                id="thermal-receipt-print-area"
+                className="mx-auto w-[72mm] max-w-full bg-white text-black p-4 font-mono text-[11px] leading-snug shadow-sm"
+              >
+                <div className="text-center border-b border-dashed border-black pb-2 mb-2">
+                  <p className="text-sm font-bold">{warehouseName}</p>
+                  <p>Struk Penjualan ApotekKu</p>
+                </div>
+                <div className="space-y-0.5 text-[10px] border-b border-dashed border-black pb-2 mb-2">
+                  <p>No: {printReceipt.receiptNumber}</p>
+                  <p>Tgl: {new Date(printReceipt.createdAt).toLocaleString('id-ID')}</p>
+                  <p>Kasir: {printReceipt.cashierName}</p>
+                  <p>Pelanggan: {printReceipt.customerName}</p>
+                </div>
+                <div className="space-y-1.5 border-b border-dashed border-black pb-2 mb-2">
+                  {printReceipt.items.map((it, idx) => (
+                    <div key={idx}>
+                      <p className="font-semibold">{it.name}</p>
+                      <div className="flex justify-between">
+                        <span>
+                          {it.quantity} {it.unitLabel} x {formatNumber(it.unitPrice)}
+                        </span>
+                        <span>{formatNumber(it.subtotal)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span>{formatIDR(printReceipt.subtotal)}</span>
+                  </div>
+                  {printReceipt.discount > 0 && (
+                    <div className="flex justify-between">
+                      <span>Diskon</span>
+                      <span>-{formatIDR(printReceipt.discount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-bold text-xs pt-1 border-t border-black">
+                    <span>TOTAL</span>
+                    <span>{formatIDR(printReceipt.total)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Bayar ({printReceipt.paymentMethod})</span>
+                    <span>{formatIDR(printReceipt.cashReceived)}</span>
+                  </div>
+                  {printReceipt.paymentMethod === 'TUNAI' && (
+                    <div className="flex justify-between">
+                      <span>Kembali</span>
+                      <span>{formatIDR(printReceipt.changeAmount)}</span>
+                    </div>
+                  )}
+                </div>
+                <p className="mt-4 text-center text-[10px]">
+                  Terima kasih, semoga lekas sembuh.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPrintReceipt(null)}
+                className="flex-1 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Printer</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
