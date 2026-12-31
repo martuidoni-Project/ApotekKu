@@ -377,6 +377,24 @@ ${JSON.stringify(catalog)}`,
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+      plugins: [
+        {
+          name: 'disable-preview-hmr-ws',
+          transform(code, id) {
+            if (id.includes('@vite/client') || id.includes('vite/dist/client/client.mjs')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR WebSocket disabled in middleware mode */'
+                )
+                .replace(
+                  'setupForwardConsoleHandler(transport, forwardConsole);',
+                  '/* console forward disabled without WS */'
+                );
+            }
+          },
+        },
+      ],
     });
     app.use(vite.middlewares);
   } else {
