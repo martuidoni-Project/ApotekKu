@@ -30,18 +30,23 @@ export interface WarehouseInvite {
 export interface MedicineBatch {
   id: string;
   batchNumber: string;
-  expiryDate: string; // YYYY-MM-DD
-  quantity: number;
+  expiryDate: string; // YYYY-MM-DD (mapped from expiryDateMillis)
+  expiryDateMillis?: number;
+  quantity: number; // mapped from stock (int)
   buyPrice?: number;
-  supplier?: string;
+  supplier?: string; // mapped from supplierName
   invoiceNumber?: string;
+  invoiceDateIso?: string;
+  dueDateIso?: string;
   receivedAt?: string;
 }
 
-export type PbfDiscountStatus = 'ACTIVE' | 'EXPIRED' | 'PENDING' | 'NONE' | string;
+export type PbfDiscountStatus = 'UNRECORDED' | 'DISCOUNTED' | 'NO_DISCOUNT' | string;
 
 export interface Medicine {
   id: string;
+  warehouseId?: string;
+  memberUids?: string[];
   name: string;
   genericName?: string;
   category: string;
@@ -67,12 +72,15 @@ export interface Medicine {
   pbfDiscountPercent?: number;
   pbfHnaPerUnit?: number;
   pbfDiscountSupplier?: string;
+  pbfDiscountUpdatedAtMillis?: number;
+  pricingUpdatedAtMillis?: number;
+  updatedByUid?: string;
   batches: MedicineBatch[];
   notes?: string;
   location?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
-  /** Keep track of which Firestore key stores quantity for backward compatibility with Android */
+  /** Keep track of which Firestore key stores quantity for backward compatibility */
   _stockKey?: 'stock' | 'stok';
 }
 

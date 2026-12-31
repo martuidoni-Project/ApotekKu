@@ -11,7 +11,6 @@ import {
 import {
   createWarehouse,
   deleteInvoice,
-  ensureWarehouseMembership,
   fetchInvoicesPage,
   fetchMovementsPage,
   getOrCreateUserProfile,
@@ -152,9 +151,6 @@ function ApotekKuApp() {
           chosen = list[0];
           await setActiveWarehouse(fbUser.uid, chosen.id);
         }
-        if (chosen) {
-          chosen = await ensureWarehouseMembership(chosen, fbUser.uid);
-        }
         setActiveWarehouseState(chosen);
       } catch (err) {
         notify('error', parseFirestoreErrorMessage(err));
@@ -174,14 +170,16 @@ function ApotekKuApp() {
     setBlockedCollections((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : prev));
   }, []);
 
-  // Subscribe to active warehouse medicines (live sync, bounded at 100 for rule limits & quota efficiency)
+  // Subscribe to active warehouse medicines (live sync, filtered by memberUids per firestore.rules)
   const warehouseId = activeWarehouse?.id || null;
+  const userId = userProfile?.userId || null;
   useEffect(() => {
-    if (!authReady || !userProfile || !warehouseId) return;
+    if (!authReady || !userId || !warehouseId) return;
     setLoadingMedicines(true);
     setBlockedCollections([]);
     const unsub = subscribeMedicines(
       warehouseId,
+      userId,
       (items) => {
         clearCollectionBlocked('medicines');
         setMedicines(items);
@@ -194,17 +192,17 @@ function ApotekKuApp() {
           return;
         }
         notify('error', parseFirestoreErrorMessage(err));
-      },
-      100
+      }
     );
     return unsub;
-  }, [authReady, userProfile, warehouseId, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
+  }, [authReady, userId, warehouseId, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
 
-  // Subscribe to recent stock movements (limited to 30 to conserve Firestore reads)
+  // Subscribe to recent stock movements (filtered by memberUids & limited to 30 to conserve Firestore reads)
   useEffect(() => {
-    if (!authReady || !userProfile || !warehouseId) return;
+    if (!authReady || !userId || !warehouseId) return;
     const unsub = subscribeRecentMovements(
       warehouseId,
+      userId,
       MOVEMENT_PAGE_SIZE,
       (items, lastDoc) => {
         clearCollectionBlocked('stock_movements');
@@ -217,8 +215,7 @@ function ApotekKuApp() {
           markCollectionBlocked('stock_movements');
           return;
         }
-        // Fallback one-time fetch only if composite index is missing
-        void fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE)
+        void fetchMovementsPage(warehouseId, userId, MOVEMENT_PAGE_SIZE)
           .then((res) => {
             clearCollectionBlocked('stock_movements');
             setMovements(res.items);
@@ -235,13 +232,13 @@ function ApotekKuApp() {
       }
     );
     return unsub;
-  }, [authReady, userProfile, warehouseId, movementsReloadTick, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
+  }, [authReady, userId, warehouseId, movementsReloadTick, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
 
   // Initial paginated invoices load (one-time getDocs to save read quota)
   const refreshInvoices = useCallback(async () => {
-    if (!warehouseId) return;
+    if (!warehouseId || !userId) return;
     try {
-      const res = await fetchInvoicesPage(warehouseId, INVOICE_PAGE_SIZE);
+      const res = await fetchInvoicesPage(warehouseId, userId, INVOICE_PAGE_SIZE);
       clearCollectionBlocked('invoices');
       setInvoices(res.items);
       setInvoiceCursor(res.lastDoc);
@@ -253,18 +250,18 @@ function ApotekKuApp() {
       }
       notify('error', parseFirestoreErrorMessage(err));
     }
-  }, [warehouseId, markCollectionBlocked, clearCollectionBlocked, notify]);
+  }, [warehouseId, userId, markCollectionBlocked, clearCollectionBlocked, notify]);
 
   useEffect(() => {
-    if (!authReady || !userProfile || !warehouseId) return;
+    if (!authReady || !userId || !warehouseId) return;
     void refreshInvoices();
-  }, [authReady, userProfile, warehouseId, reloadNonce, refreshInvoices]);
+  }, [authReady, userId, warehouseId, reloadNonce, refreshInvoices]);
 
   const loadMoreMovements = async () => {
-    if (!warehouseId || !movementCursor) return;
+    if (!warehouseId || !userId || !movementCursor) return;
     setLoadingMoreMovements(true);
     try {
-      const res = await fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE, movementCursor);
+      const res = await fetchMovementsPage(warehouseId, userId, MOVEMENT_PAGE_SIZE, movementCursor);
       setMovements((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...res.items.filter((i) => !seen.has(i.id))];
@@ -279,9 +276,9 @@ function ApotekKuApp() {
   };
 
   const loadMoreInvoices = async () => {
-    if (!warehouseId || !invoiceCursor) return;
+    if (!warehouseId || !userId || !invoiceCursor) return;
     try {
-      const res = await fetchInvoicesPage(warehouseId, INVOICE_PAGE_SIZE, invoiceCursor);
+      const res = await fetchInvoicesPage(warehouseId, userId, INVOICE_PAGE_SIZE, invoiceCursor);
       setInvoices((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...res.items.filter((i) => !seen.has(i.id))];
@@ -318,10 +315,9 @@ function ApotekKuApp() {
     if (!userProfile) return;
     try {
       await setActiveWarehouse(userProfile.userId, wh.id);
-      const ensured = await ensureWarehouseMembership(wh, userProfile.userId);
-      setActiveWarehouseState(ensured);
-      setUserProfile({ ...userProfile, activeWarehouseId: ensured.id });
-      notify('success', `Gudang aktif: ${ensured.name}`);
+      setActiveWarehouseState(wh);
+      setUserProfile({ ...userProfile, activeWarehouseId: wh.id });
+      notify('success', `Gudang aktif: ${wh.name}`);
     } catch (err) {
       notify('error', parseFirestoreErrorMessage(err));
     }
@@ -348,16 +344,15 @@ function ApotekKuApp() {
   // Medicine CRUD
   const handleSaveMedicine = async (
     data: Omit<Medicine, 'id' | 'createdAt' | 'updatedAt' | '_stockKey'>,
-    existingId?: string,
-    existingStockKey?: 'stock' | 'stok'
+    existingId?: string
   ) => {
-    if (!warehouseId || !userProfile) return;
+    if (!warehouseId || !activeWarehouse || !userProfile) return;
     await saveMedicine(
       warehouseId,
+      activeWarehouse.memberUids,
       data,
-      existingId,
-      existingStockKey,
-      { uid: userProfile.userId, name: userProfile.displayName }
+      { uid: userProfile.userId, name: userProfile.displayName },
+      existingId
     );
     notify('success', existingId ? `Perubahan "${data.name}" disimpan.` : `"${data.name}" ditambahkan ke gudang.`);
   };
@@ -373,9 +368,9 @@ function ApotekKuApp() {
   };
 
   const handleQuickAdjust = async (med: Medicine, delta: number, reason: string) => {
-    if (!warehouseId || !userProfile) return;
+    if (!warehouseId || !activeWarehouse || !userProfile) return;
     try {
-      await quickAdjustStock(warehouseId, med, delta, {
+      await quickAdjustStock(warehouseId, activeWarehouse.memberUids, med, delta, {
         type: 'ADJUST',
         reason,
         user: { uid: userProfile.userId, name: userProfile.displayName },
@@ -387,35 +382,37 @@ function ApotekKuApp() {
   };
 
   const handleOpname = async (med: Medicine, physicalStock: number, reason: string) => {
-    if (!warehouseId || !userProfile) return;
-    const delta = Number((physicalStock - med.stock).toFixed(4));
+    if (!warehouseId || !activeWarehouse || !userProfile) return;
+    const roundedPhysical = Math.max(0, Math.round(physicalStock));
+    const delta = roundedPhysical - Math.round(med.stock);
     if (delta === 0) {
       notify('info', `Stok ${med.name} sudah sesuai.`);
       return;
     }
     try {
-      await quickAdjustStock(warehouseId, med, delta, {
+      await quickAdjustStock(warehouseId, activeWarehouse.memberUids, med, delta, {
         type: 'OPNAME',
         reason,
         user: { uid: userProfile.userId, name: userProfile.displayName },
       });
-      notify('success', `Opname ${med.name}: ${med.stock} → ${physicalStock} ${med.unit}.`);
+      notify('success', `Opname ${med.name}: ${med.stock} → ${roundedPhysical} ${med.unit}.`);
     } catch (err) {
       notify('error', parseFirestoreErrorMessage(err));
     }
   };
 
-  // 2-step AI Invoice Commit
+  // 2-step AI Invoice Commit (save medicines first so every invoice line has a valid medicineId)
   const handleCommitInvoice = async (
     invoice: Omit<InvoiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
     items: InvoiceItem[]
   ) => {
-    if (!warehouseId || !userProfile) return;
+    if (!warehouseId || !activeWarehouse || !userProfile) return;
     try {
-      const invId = await saveInvoice(warehouseId, invoice);
+      const actor = { uid: userProfile.userId, name: userProfile.displayName };
+      const linkedItems: Array<{ item: InvoiceItem; medicineId: string }> = [];
 
-      for (const item of items) {
-        const qty = Math.max(0, Number(item.quantity) || 0);
+      for (const item of items.slice(0, 40)) {
+        const qty = Math.max(0, Math.round(Number(item.quantity) || 0));
         if (qty <= 0) continue;
 
         const existing = item.matchedMedicineId
@@ -427,15 +424,16 @@ function ApotekKuApp() {
           batchNumber: item.batchNumber || invoice.invoiceNumber,
           expiryDate: item.expiryDate || '',
           quantity: qty,
-          buyPrice: item.buyPrice,
+          buyPrice: Math.round(item.buyPrice),
           supplier: invoice.supplierName,
           invoiceNumber: invoice.invoiceNumber,
-          receivedAt: invoice.invoiceDate,
+          invoiceDateIso: invoice.invoiceDate,
+          dueDateIso: invoice.dueDate,
         };
 
         if (existing) {
           const mergedBatches = sortBatchesFEFO([...(existing.batches || []), newBatch]);
-          const nextStock = Number(((existing.stock || 0) + qty).toFixed(4));
+          const nextStock = Math.round(existing.stock || 0) + qty;
           const pricing = calculateMedicinePricing({
             buyPrice: item.buyPrice || existing.buyPrice,
             buyDiscountPercent: item.discountPercent ?? existing.buyDiscountPercent,
@@ -450,45 +448,40 @@ function ApotekKuApp() {
 
           await saveMedicine(
             warehouseId,
+            existing.memberUids?.length ? existing.memberUids : activeWarehouse.memberUids,
             {
               ...existing,
               stock: nextStock,
-              buyPrice: item.buyPrice || existing.buyPrice,
+              buyPrice: Math.round(item.buyPrice || existing.buyPrice),
               buyDiscountPercent: item.discountPercent ?? existing.buyDiscountPercent,
               includeTax11: invoice.hasPpn11,
-              sellPrice: pricing.finalSellPrice,
-              retailSellPrice: pricing.finalRetailSellPrice,
+              sellPrice: Math.round(pricing.finalSellPrice),
+              retailSellPrice: Math.round(pricing.finalRetailSellPrice),
               unitsPerPack: item.unitsPerPack || existing.unitsPerPack || 1,
               retailUnitName: item.retailUnitName || existing.retailUnitName || 'Strip',
               supplier: invoice.supplierName || existing.supplier,
-              pbfDiscountStatus: item.discountPercent > 0 ? 'ACTIVE' : existing.pbfDiscountStatus,
+              pbfDiscountStatus: item.discountPercent > 0 ? 'DISCOUNTED' : existing.pbfDiscountStatus || 'UNRECORDED',
               pbfDiscountPercent: item.discountPercent || existing.pbfDiscountPercent,
               pbfHnaPerUnit: pricing.effectiveCostPerPack,
               pbfDiscountSupplier: invoice.supplierName,
+              pbfDiscountUpdatedAtMillis: Date.now(),
               batches: mergedBatches,
             },
-            existing.id,
-            existing._stockKey
+            actor,
+            existing.id
           );
 
-          await recordStockMovement(warehouseId, {
+          await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
             medicineId: existing.id,
             medicineName: existing.name,
-            type: 'IN',
-            quantityDelta: qty,
-            quantityBefore: existing.stock,
-            quantityAfter: nextStock,
-            unit: item.unit || existing.unit,
+            delta: qty,
+            reason: `[IN ${invoice.invoiceNumber}] Faktur ${invoice.supplierName}`.slice(0, 160),
             batchNumber: newBatch.batchNumber,
-            expiryDate: newBatch.expiryDate,
-            unitPrice: item.buyPrice,
-            totalPrice: item.subtotal,
-            supplier: invoice.supplierName,
-            invoiceNumber: invoice.invoiceNumber,
-            reason: `Faktur PBF ${invoice.invoiceNumber}`,
-            performedBy: userProfile.displayName,
-            performedByUid: userProfile.userId,
+            actorUid: actor.uid,
+            actorName: actor.name,
           });
+
+          linkedItems.push({ item: { ...item, quantity: qty }, medicineId: existing.id });
         } else {
           const pricing = calculateMedicinePricing({
             buyPrice: item.buyPrice,
@@ -502,8 +495,9 @@ function ApotekKuApp() {
             retailSellPrice: 0,
           });
 
-          await saveMedicine(
+          const newMedId = await saveMedicine(
             warehouseId,
+            activeWarehouse.memberUids,
             {
               name: item.name,
               category: item.category || 'Obat Bebas',
@@ -512,35 +506,45 @@ function ApotekKuApp() {
               unit: item.unit || 'Box',
               stock: qty,
               minStock: 5,
-              buyPrice: item.buyPrice,
+              buyPrice: Math.round(item.buyPrice),
               buyDiscountPercent: item.discountPercent || 0,
               includeTax11: invoice.hasPpn11,
               marginPercent: 25,
-              sellPrice: pricing.finalSellPrice,
+              sellPrice: Math.round(pricing.finalSellPrice),
               hasCustomSellPrice: false,
               unitsPerPack: Math.max(1, item.unitsPerPack || 1),
               retailUnitName: item.retailUnitName || 'Strip',
-              retailSellPrice: pricing.finalRetailSellPrice,
+              retailSellPrice: Math.round(pricing.finalRetailSellPrice),
               hasCustomRetailPrice: false,
-              pbfDiscountStatus: item.discountPercent > 0 ? 'ACTIVE' : 'NONE',
+              pbfDiscountStatus: item.discountPercent > 0 ? 'DISCOUNTED' : 'UNRECORDED',
               pbfDiscountPercent: item.discountPercent || 0,
               pbfHnaPerUnit: pricing.effectiveCostPerPack,
               pbfDiscountSupplier: invoice.supplierName,
+              pbfDiscountUpdatedAtMillis: item.discountPercent > 0 ? Date.now() : 0,
               batches: [newBatch],
             },
+            actor,
             undefined,
-            'stock',
-            { uid: userProfile.userId, name: userProfile.displayName },
-            `Faktur PBF ${invoice.invoiceNumber}`
+            `[IN ${invoice.invoiceNumber}] Faktur ${invoice.supplierName}`.slice(0, 160)
           );
+
+          linkedItems.push({ item: { ...item, quantity: qty }, medicineId: newMedId });
         }
       }
+
+      const invId = await saveInvoice(
+        warehouseId,
+        activeWarehouse.memberUids,
+        invoice,
+        actor,
+        linkedItems
+      );
 
       setInvoices((prev) => [
         { ...invoice, id: invId, createdAt: Date.now(), updatedAt: Date.now() },
         ...prev,
       ]);
-      notify('success', `Faktur ${invoice.invoiceNumber} & ${items.length} item berhasil masuk ke gudang.`);
+      notify('success', `Faktur ${invoice.invoiceNumber} & ${linkedItems.length} item berhasil masuk ke gudang.`);
     } catch (err) {
       notify('error', parseFirestoreErrorMessage(err));
       throw err;
@@ -576,7 +580,7 @@ function ApotekKuApp() {
     }
   };
 
-  // POS Checkout
+  // POS Checkout (Firestore enforces integer stock & non-zero integer delta; buffer partial retail units locally)
   const handlePOSCheckout = async (payload: {
     cart: CartItem[];
     paymentMethod: PosReceipt['paymentMethod'];
@@ -586,57 +590,70 @@ function ApotekKuApp() {
     changeAmount: number;
     receiptNumber: string;
   }) => {
-    if (!warehouseId || !userProfile) return;
-    const saleGroupId = makeId('sale');
+    if (!warehouseId || !activeWarehouse || !userProfile) return;
+    const actor = { uid: userProfile.userId, name: userProfile.displayName };
+    const accKey = `apotekku_retail_acc_${warehouseId}`;
+    let retailAcc: Record<string, number> = {};
+    try {
+      const raw = localStorage.getItem(accKey);
+      if (raw) retailAcc = JSON.parse(raw) as Record<string, number>;
+    } catch {
+      retailAcc = {};
+    }
 
     for (const item of payload.cart) {
       const med = medicines.find((m) => m.id === item.medicineId);
       if (!med) continue;
-      const deductPacks = item.isRetail
-        ? item.quantity / Math.max(1, item.unitsPerPack)
-        : item.quantity;
-      const before = Number(med.stock) || 0;
-      const after = Math.max(0, Number((before - deductPacks).toFixed(4)));
-      const { batches: updatedBatches, usedBatch, usedExpiry } = deductBatchesFEFO(
+
+      let deductPacks = 0;
+      if (item.isRetail) {
+        const packSize = Math.max(1, item.unitsPerPack);
+        const totalRetail = (Number(retailAcc[med.id]) || 0) + Math.max(0, Math.round(item.quantity));
+        deductPacks = Math.floor(totalRetail / packSize);
+        retailAcc[med.id] = totalRetail % packSize;
+      } else {
+        deductPacks = Math.max(0, Math.round(item.quantity));
+      }
+
+      if (deductPacks <= 0) continue;
+
+      const before = Math.max(0, Math.round(med.stock));
+      const after = Math.max(0, before - deductPacks);
+      const actualDelta = after - before;
+      if (actualDelta === 0) continue;
+
+      const { batches: updatedBatches, usedBatch } = deductBatchesFEFO(
         med.batches || [],
         deductPacks
       );
 
       await saveMedicine(
         warehouseId,
+        med.memberUids?.length ? med.memberUids : activeWarehouse.memberUids,
         {
           ...med,
           stock: after,
           batches: updatedBatches,
         },
-        med.id,
-        med._stockKey
+        actor,
+        med.id
       );
 
-      await recordStockMovement(warehouseId, {
+      await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
         medicineId: med.id,
         medicineName: med.name,
-        type: 'SALE',
-        quantityDelta: -Number(deductPacks.toFixed(4)),
-        quantityBefore: before,
-        quantityAfter: after,
-        unit: item.isRetail ? `${item.unitLabel} (ecer)` : med.unit,
+        delta: actualDelta,
+        reason: `[POS ${payload.receiptNumber} ${payload.paymentMethod}] ${payload.customerName}${item.isRetail ? ' (ecer)' : ''}`.slice(0, 160),
         batchNumber: usedBatch || item.batchNumber || '',
-        expiryDate: usedExpiry || item.expiryDate || '',
-        unitPrice: item.unitPrice,
-        totalPrice: item.unitPrice * item.quantity,
-        saleGroupId,
-        receiptNumber: payload.receiptNumber,
-        paymentMethod: payload.paymentMethod,
-        customerName: payload.customerName,
-        cashReceived: payload.cashReceived,
-        changeAmount: payload.changeAmount,
-        isRetail: item.isRetail,
-        unitsSold: item.quantity,
-        reason: `Penjualan POS ${payload.receiptNumber}`,
-        performedBy: userProfile.displayName,
-        performedByUid: userProfile.userId,
+        actorUid: actor.uid,
+        actorName: actor.name,
       });
+    }
+
+    try {
+      localStorage.setItem(accKey, JSON.stringify(retailAcc));
+    } catch {
+      // ignore storage errors
     }
   };
 
@@ -725,8 +742,6 @@ function ApotekKuApp() {
                 onClick={async () => {
                   try {
                     await auth.currentUser?.getIdToken(true);
-                    const updated = await ensureWarehouseMembership(activeWarehouse, userProfile.userId);
-                    setActiveWarehouseState(updated);
                     setBlockedCollections([]);
                     setReloadNonce((n) => n + 1);
                   } catch (err) {
@@ -855,12 +870,6 @@ function ApotekKuApp() {
             onSwitchWarehouse={handleSelectWarehouse}
             onCreateWarehouse={handleCreateWarehouse}
             onJoinWarehouse={handleJoinWarehouse}
-            onInviteRegenerated={(code) => {
-              setActiveWarehouseState((prev) => (prev ? { ...prev, inviteCode: code } : prev));
-              setWarehouses((prev) =>
-                prev.map((w) => (w.id === activeWarehouse.id ? { ...w, inviteCode: code } : w))
-              );
-            }}
             onNotify={notify}
           />
         )}

@@ -28,213 +28,105 @@ import type {
   InvoiceRecord,
   Medicine,
   MedicineBatch,
+  PbfDiscountStatus,
   StockMovement,
   UserProfile,
   Warehouse,
 } from '../types/apotek';
 
-// --- Defensive mappers compatible with Android ApotekKu docs ---
+// --- Helpers matching exact Android ApotekKu firestore.rules ---
 
-function mapBatch(raw: unknown, idx: number): MedicineBatch {
-  const b = (raw || {}) as Record<string, unknown>;
-  return {
-    id: String(b.id || `batch_${idx}`),
-    batchNumber: String(b.batchNumber ?? b.batch ?? b.noBatch ?? '-'),
-    expiryDate: String(b.expiryDate ?? b.expiredDate ?? b.ed ?? ''),
-    quantity: Number(b.quantity ?? b.qty ?? b.stok ?? b.stock ?? 0) || 0,
-    buyPrice: b.buyPrice !== undefined ? Number(b.buyPrice) : undefined,
-    supplier: b.supplier ? String(b.supplier) : undefined,
-    invoiceNumber: b.invoiceNumber ? String(b.invoiceNumber) : undefined,
-    receivedAt: b.receivedAt ? String(b.receivedAt) : undefined,
-  };
+const MAX_STRING_ID = 128;
+const DEFAULT_EXPIRY_OFFSET_MS = 2 * 365 * 24 * 60 * 60 * 1000; // +2 tahun jika ED belum diisi
+
+function clampInt(val: unknown, min = 0, max = 1_000_000_000): number {
+  const n = Math.round(Number(val) || 0);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
 }
 
-export function mapMedicineDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): Medicine {
-  const d = (snap.data() || {}) as Record<string, unknown>;
-  const stockKey: 'stock' | 'stok' = 'stok' in d && !('stock' in d) ? 'stok' : 'stock';
-  const rawBatches = Array.isArray(d.batches) ? d.batches : [];
-  let batches = sortBatchesFEFO(rawBatches.map(mapBatch));
-  if (batches.length === 0 && (d.expiryDate || d.expiredDate || d.batchNumber)) {
-    const qty = Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0;
-    if (qty > 0 || d.expiryDate || d.expiredDate) {
-      batches = [
-        {
-          id: 'default_batch',
-          batchNumber: String(d.batchNumber ?? d.batch ?? 'AWAL'),
-          expiryDate: String(d.expiryDate ?? d.expiredDate ?? ''),
-          quantity: qty,
-        },
-      ];
-    }
+function clampFloat(val: unknown, min = 0, max = 1_000_000_000): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+function cleanStr(val: unknown, maxLen: number, fallback = ''): string {
+  const s = String(val ?? '').trim();
+  const out = s.length > 0 ? s : fallback;
+  return out.slice(0, maxLen);
+}
+
+function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_STRING_ID);
+  return cleaned.length > 0 ? cleaned : `${fallbackPrefix}_${Date.now().toString(36)}`;
+}
+
+function sanitizeMemberUids(memberUids: string[] | undefined, actorUid: string): string[] {
+  const set = new Set<string>();
+  for (const m of memberUids || []) {
+    const clean = String(m || '').trim();
+    if (clean.length >= 1 && clean.length <= 128) set.add(clean);
   }
-
-  return {
-    id: snap.id,
-    name: String(d.name ?? d.nama ?? 'Tanpa Nama'),
-    genericName: d.genericName ? String(d.genericName) : undefined,
-    category: String(d.category ?? d.kategori ?? 'Lainnya'),
-    manufacturer: String(d.manufacturer ?? d.pabrik ?? ''),
-    supplier: d.supplier ? String(d.supplier) : d.pbfDiscountSupplier ? String(d.pbfDiscountSupplier) : undefined,
-    barcode: d.barcode ? String(d.barcode) : undefined,
-    registrationNumber: d.registrationNumber ? String(d.registrationNumber) : undefined,
-    dosageForm: d.dosageForm ? String(d.dosageForm) : undefined,
-    unit: String(d.unit ?? d.satuan ?? 'Box'),
-    stock: Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0,
-    minStock: Number(d.minStock ?? d.minimumStock ?? d.stokMinimum ?? 5) || 0,
-    buyPrice: Number(d.buyPrice ?? d.purchasePrice ?? d.hna ?? d.hargaBeli ?? 0) || 0,
-    buyDiscountPercent: Number(d.buyDiscountPercent ?? d.discountPercent ?? 0) || 0,
-    includeTax11: Boolean(d.includeTax11 ?? false),
-    marginPercent: Number(d.marginPercent ?? 25) || 0,
-    sellPrice: Number(d.sellPrice ?? d.hargaJual ?? 0) || 0,
-    hasCustomSellPrice: Boolean(d.hasCustomSellPrice ?? false),
-    unitsPerPack: Math.max(1, Number(d.unitsPerPack ?? d.isiPerKemasan ?? 1) || 1),
-    retailUnitName: String(d.retailUnitName ?? d.satuanEceran ?? 'Strip'),
-    retailSellPrice: Number(d.retailSellPrice ?? d.hargaEceran ?? 0) || 0,
-    hasCustomRetailPrice: Boolean(d.hasCustomRetailPrice ?? false),
-    pbfDiscountStatus: d.pbfDiscountStatus ? String(d.pbfDiscountStatus) : 'NONE',
-    pbfDiscountPercent: Number(d.pbfDiscountPercent ?? 0) || 0,
-    pbfHnaPerUnit: Number(d.pbfHnaPerUnit ?? 0) || 0,
-    pbfDiscountSupplier: d.pbfDiscountSupplier ? String(d.pbfDiscountSupplier) : undefined,
-    batches,
-    notes: d.notes ? String(d.notes) : d.catatan ? String(d.catatan) : undefined,
-    location: d.location ? String(d.location) : d.rak ? String(d.rak) : undefined,
-    createdAt: d.createdAt,
-    updatedAt: d.updatedAt,
-    _stockKey: stockKey,
-  };
+  if (actorUid.length >= 1 && actorUid.length <= 128) set.add(actorUid);
+  return Array.from(set).slice(0, 20);
 }
 
-export function mapMovementDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): StockMovement {
-  const d = (snap.data() || {}) as Record<string, unknown>;
-  const qtyDelta = Number(d.quantityDelta ?? d.delta ?? d.quantityChange ?? d.quantity ?? 0) || 0;
-  return {
-    id: snap.id,
-    medicineId: String(d.medicineId ?? ''),
-    medicineName: String(d.medicineName ?? d.namaObat ?? 'Obat'),
-    type: String(d.type ?? d.movementType ?? 'ADJUST'),
-    quantityDelta: qtyDelta,
-    quantityBefore: d.quantityBefore !== undefined ? Number(d.quantityBefore) : undefined,
-    quantityAfter: d.quantityAfter !== undefined ? Number(d.quantityAfter) : undefined,
-    unit: String(d.unit ?? d.satuan ?? 'Box'),
-    batchNumber: d.batchNumber ? String(d.batchNumber) : undefined,
-    expiryDate: d.expiryDate ? String(d.expiryDate) : undefined,
-    unitPrice: d.unitPrice !== undefined ? Number(d.unitPrice) : d.price !== undefined ? Number(d.price) : undefined,
-    totalPrice: d.totalPrice !== undefined ? Number(d.totalPrice) : undefined,
-    reason: d.reason ? String(d.reason) : undefined,
-    note: d.note ? String(d.note) : d.notes ? String(d.notes) : undefined,
-    supplier: d.supplier ? String(d.supplier) : undefined,
-    invoiceNumber: d.invoiceNumber ? String(d.invoiceNumber) : undefined,
-    performedBy: d.performedBy ? String(d.performedBy) : undefined,
-    performedByUid: d.performedByUid ? String(d.performedByUid) : undefined,
-    saleGroupId: d.saleGroupId ? String(d.saleGroupId) : undefined,
-    receiptNumber: d.receiptNumber ? String(d.receiptNumber) : undefined,
-    paymentMethod: d.paymentMethod ? String(d.paymentMethod) : undefined,
-    customerName: d.customerName ? String(d.customerName) : undefined,
-    cashReceived: d.cashReceived !== undefined ? Number(d.cashReceived) : undefined,
-    changeAmount: d.changeAmount !== undefined ? Number(d.changeAmount) : undefined,
-    isRetail: d.isRetail !== undefined ? Boolean(d.isRetail) : undefined,
-    unitsSold: d.unitsSold !== undefined ? Number(d.unitsSold) : undefined,
-    createdAt: d.createdAt,
-    timestamp: Number(d.timestamp) || toMillis(d.createdAt) || Date.now(),
-  };
+function isoDateToMillis(iso?: string | null, fallbackMillis = 0): number {
+  if (!iso) return fallbackMillis;
+  const trimmed = iso.trim();
+  if (!trimmed) return fallbackMillis;
+  // Parse YYYY-MM-DD as local end-of-day/midday timestamp to avoid TZ shifting date backward
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? Date.parse(`${trimmed}T12:00:00Z`)
+    : Date.parse(trimmed);
+  if (Number.isNaN(parsed) || parsed <= 0) return fallbackMillis;
+  return Math.floor(parsed);
 }
 
-export function mapInvoiceDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): InvoiceRecord {
-  const d = (snap.data() || {}) as Record<string, unknown>;
-  const rawItems = Array.isArray(d.items) ? d.items : [];
-  const items: InvoiceItem[] = rawItems.map((it, idx) => {
-    const r = (it || {}) as Record<string, unknown>;
-    return {
-      id: String(r.id || `item_${idx}`),
-      rawName: String(r.rawName ?? r.name ?? ''),
-      name: String(r.name ?? r.rawName ?? 'Item'),
-      manufacturer: r.manufacturer ? String(r.manufacturer) : undefined,
-      category: r.category ? String(r.category) : undefined,
-      batchNumber: String(r.batchNumber ?? ''),
-      expiryDate: String(r.expiryDate ?? ''),
-      quantity: Number(r.quantity ?? 0) || 0,
-      unit: String(r.unit ?? 'Box'),
-      buyPrice: Number(r.buyPrice ?? 0) || 0,
-      discountPercent: Number(r.discountPercent ?? 0) || 0,
-      taxIncluded: Boolean(r.taxIncluded ?? d.hasPpn11 ?? false),
-      subtotal: Number(r.subtotal ?? 0) || 0,
-      unitsPerPack: Math.max(1, Number(r.unitsPerPack ?? 1) || 1),
-      retailUnitName: String(r.retailUnitName ?? 'Strip'),
-      matchedMedicineId: r.matchedMedicineId ? String(r.matchedMedicineId) : undefined,
-    };
-  });
-
-  const statusRaw = String(d.paymentStatus ?? d.statusBayar ?? 'UNPAID').toUpperCase();
-  const paymentStatus: InvoicePaymentStatus =
-    statusRaw === 'PAID' || statusRaw === 'LUNAS'
-      ? 'PAID'
-      : statusRaw === 'PARTIAL'
-      ? 'PARTIAL'
-      : 'UNPAID';
-
-  return {
-    id: snap.id,
-    invoiceNumber: String(d.invoiceNumber ?? d.noFaktur ?? snap.id),
-    supplierName: String(d.supplierName ?? d.supplier ?? 'PBF Umum'),
-    invoiceDate: String(d.invoiceDate ?? d.tanggal ?? ''),
-    dueDate: d.dueDate ? String(d.dueDate) : d.jatuhTempo ? String(d.jatuhTempo) : undefined,
-    paymentTerms: d.paymentTerms ? String(d.paymentTerms) : undefined,
-    paymentStatus,
-    paidAt: d.paidAt ? String(d.paidAt) : null,
-    hasPpn11: Boolean(d.hasPpn11 ?? d.includeTax11 ?? false),
-    subtotal: Number(d.subtotal ?? 0) || 0,
-    totalDiscount: Number(d.totalDiscount ?? 0) || 0,
-    ppnAmount: Number(d.ppnAmount ?? 0) || 0,
-    grandTotal: Number(d.grandTotal ?? d.total ?? 0) || 0,
-    notes: d.notes ? String(d.notes) : undefined,
-    pageCount: d.pageCount !== undefined ? Number(d.pageCount) : 1,
-    items,
-    createdBy: d.createdBy ? String(d.createdBy) : undefined,
-    createdAt: d.createdAt,
-    updatedAt: d.updatedAt,
-  };
-}
-
-// --- User & Warehouse Operations ---
-
-export async function getOrCreateUserProfile(user: {
-  uid: string;
-  displayName: string | null;
-  email: string | null;
-  photoURL: string | null;
-}): Promise<UserProfile> {
-  const path = `users/${user.uid}`;
+function millisToIsoDate(ms: unknown): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
   try {
-    const ref = doc(db, 'users', user.uid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as Record<string, unknown>;
-      return {
-        userId: String(data.userId ?? user.uid),
-        displayName: String(data.displayName ?? user.displayName ?? user.email ?? 'Pengguna'),
-        email: data.email ? String(data.email) : user.email ?? undefined,
-        photoURL: data.photoURL ? String(data.photoURL) : user.photoURL ?? undefined,
-        activeWarehouseId: data.activeWarehouseId ? String(data.activeWarehouseId) : null,
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      };
-    }
-    const profile: UserProfile = {
-      userId: user.uid,
-      displayName: user.displayName || user.email || 'Pengguna ApotekKu',
-      activeWarehouseId: null,
-    };
-    await setDoc(ref, {
-      userId: user.uid,
-      displayName: profile.displayName,
-      activeWarehouseId: null,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return profile;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    const d = new Date(n);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 10);
+  } catch {
+    return '';
   }
+}
+
+function normalizePbfStatus(raw: unknown): 'UNRECORDED' | 'DISCOUNTED' | 'NO_DISCOUNT' {
+  const upper = String(raw ?? '').toUpperCase();
+  if (upper === 'DISCOUNTED' || upper === 'ACTIVE') return 'DISCOUNTED';
+  if (upper === 'NO_DISCOUNT' || upper === 'EXPIRED') return 'NO_DISCOUNT';
+  return 'UNRECORDED';
+}
+
+function inferMovementType(reason: string, delta: number): string {
+  const upper = reason.toUpperCase();
+  if (upper.startsWith('[POS') || upper.includes('POS ') || upper.includes('PENJUALAN') || upper.includes('KASIR')) {
+    return 'SALE';
+  }
+  if (upper.startsWith('[OPNAME') || upper.includes('OPNAME')) return 'OPNAME';
+  if (upper.startsWith('[IN') || upper.includes('FAKTUR') || upper.includes('STOK AWAL') || upper.includes('MASUK')) {
+    return 'IN';
+  }
+  if (upper.startsWith('[OUT') || upper.includes('KELUAR') || upper.includes('RUSAK') || upper.includes('ED')) {
+    return 'OUT';
+  }
+  if (upper.startsWith('[ADJUST') || upper.includes('PENYESUAIAN')) return 'ADJUST';
+  return delta > 0 ? 'IN' : 'ADJUST';
+}
+
+function extractReceiptFromReason(reason: string): string | undefined {
+  const match = reason.match(/\b(TRX-[A-Z0-9-]+)\b/i);
+  return match ? match[1] : undefined;
+}
+
+function extractInvoiceFromReason(reason: string): string | undefined {
+  const match = reason.match(/\[IN\s+([^\]]+)\]/i);
+  return match ? match[1].trim() : undefined;
 }
 
 export function isPermissionDeniedError(err: unknown): boolean {
@@ -253,53 +145,329 @@ function isMissingIndexError(err: unknown): boolean {
   return msg.includes('index') || msg.includes('failed-precondition');
 }
 
-export async function ensureWarehouseMembership(warehouse: Warehouse, uid: string): Promise<Warehouse> {
-  if (warehouse.memberUids.includes(uid)) return warehouse;
+// --- Mappers compatible with Android ApotekKu Firestore documents ---
+
+function mapBatch(raw: unknown, idx: number): MedicineBatch {
+  const b = (raw || {}) as Record<string, unknown>;
+  const expiryMs = Number(b.expiryDateMillis ?? 0) || 0;
+  const expiryIso =
+    (typeof b.expiryDate === 'string' && b.expiryDate.trim()) ||
+    (typeof b.expiredDate === 'string' && b.expiredDate.trim()) ||
+    (expiryMs > 0 ? millisToIsoDate(expiryMs) : '');
+
+  return {
+    id: String(b.id || `batch_${idx}_${String(b.batchNumber || 'b')}`),
+    batchNumber: String(b.batchNumber ?? b.batch ?? b.noBatch ?? '-'),
+    expiryDate: expiryIso,
+    expiryDateMillis: expiryMs > 0 ? expiryMs : isoDateToMillis(expiryIso, 0),
+    quantity: Number(b.stock ?? b.quantity ?? b.qty ?? b.stok ?? 0) || 0,
+    buyPrice: b.buyPrice !== undefined ? Number(b.buyPrice) : undefined,
+    supplier: b.supplierName ? String(b.supplierName) : b.supplier ? String(b.supplier) : undefined,
+    invoiceNumber: b.invoiceNumber ? String(b.invoiceNumber) : undefined,
+    invoiceDateIso: b.invoiceDateIso ? String(b.invoiceDateIso) : undefined,
+    dueDateIso: b.dueDateIso ? String(b.dueDateIso) : undefined,
+    receivedAt: b.invoiceDateIso ? String(b.invoiceDateIso) : b.receivedAt ? String(b.receivedAt) : undefined,
+  };
+}
+
+function buildStrictBatches(batches: MedicineBatch[], fallbackBuyPrice = 0): Array<Record<string, unknown>> {
+  const nowFallbackMs = Date.now() + DEFAULT_EXPIRY_OFFSET_MS;
+  return sortBatchesFEFO(batches || [])
+    .filter((b) => (Number(b.quantity) || 0) >= 0)
+    .slice(0, 10)
+    .map((b) => {
+      const expiryMs =
+        b.expiryDateMillis && b.expiryDateMillis > 0
+          ? Math.floor(b.expiryDateMillis)
+          : isoDateToMillis(b.expiryDate, nowFallbackMs);
+
+      const entry: Record<string, unknown> = {
+        batchNumber: cleanStr(b.batchNumber, 60, 'AWAL'),
+        expiryDateMillis: clampInt(expiryMs, 1, 9_999_999_999_999),
+        stock: clampInt(b.quantity, 0, 10_000_000),
+      };
+      if (b.supplier && b.supplier.trim()) {
+        entry.supplierName = cleanStr(b.supplier, 100);
+      }
+      if (b.buyPrice !== undefined && Number(b.buyPrice) >= 0) {
+        entry.buyPrice = clampInt(b.buyPrice, 0, 1_000_000_000);
+      } else if (fallbackBuyPrice >= 0) {
+        entry.buyPrice = clampInt(fallbackBuyPrice, 0, 1_000_000_000);
+      }
+      if (b.invoiceNumber && b.invoiceNumber.trim()) {
+        entry.invoiceNumber = cleanStr(b.invoiceNumber, 64);
+      }
+      if (b.invoiceDateIso && b.invoiceDateIso.trim()) {
+        entry.invoiceDateIso = cleanStr(b.invoiceDateIso, 32);
+      } else if (b.receivedAt && /^\d{4}-\d{2}-\d{2}/.test(b.receivedAt)) {
+        entry.invoiceDateIso = cleanStr(b.receivedAt.slice(0, 10), 32);
+      }
+      if (b.dueDateIso && b.dueDateIso.trim()) {
+        entry.dueDateIso = cleanStr(b.dueDateIso, 32);
+      }
+      return entry;
+    });
+}
+
+export function mapMedicineDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): Medicine {
+  const d = (snap.data() || {}) as Record<string, unknown>;
+  const stockKey: 'stock' | 'stok' = 'stok' in d && !('stock' in d) ? 'stok' : 'stock';
+  const rawBatches = Array.isArray(d.batches) ? d.batches : [];
+  let batches = sortBatchesFEFO(rawBatches.map(mapBatch));
+
+  const rootExpiryMs = Number(d.expiryDateMillis ?? 0) || 0;
+  const rootExpiryIso =
+    (typeof d.expiryDate === 'string' && d.expiryDate.trim()) ||
+    (typeof d.expiredDate === 'string' && d.expiredDate.trim()) ||
+    (rootExpiryMs > 0 ? millisToIsoDate(rootExpiryMs) : '');
+
+  if (batches.length === 0 && (rootExpiryIso || d.batchNumber)) {
+    const qty = Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0;
+    if (qty > 0 || rootExpiryIso) {
+      batches = [
+        {
+          id: 'default_batch',
+          batchNumber: String(d.batchNumber ?? d.batch ?? 'AWAL'),
+          expiryDate: rootExpiryIso,
+          expiryDateMillis: rootExpiryMs > 0 ? rootExpiryMs : isoDateToMillis(rootExpiryIso, 0),
+          quantity: qty,
+          supplier: d.supplierName ? String(d.supplierName) : undefined,
+          buyPrice: d.buyPrice !== undefined ? Number(d.buyPrice) : undefined,
+        },
+      ];
+    }
+  }
+
+  return {
+    id: snap.id,
+    warehouseId: d.warehouseId ? String(d.warehouseId) : undefined,
+    memberUids: Array.isArray(d.memberUids) ? d.memberUids.map(String) : undefined,
+    name: String(d.name ?? d.nama ?? 'Tanpa Nama'),
+    genericName: d.genericName ? String(d.genericName) : undefined,
+    category: String(d.category ?? d.kategori ?? 'Lainnya'),
+    manufacturer: String(d.manufacturer ?? d.pabrik ?? ''),
+    supplier: d.supplierName
+      ? String(d.supplierName)
+      : d.supplier
+      ? String(d.supplier)
+      : d.pbfDiscountSupplier
+      ? String(d.pbfDiscountSupplier)
+      : undefined,
+    barcode: d.barcode ? String(d.barcode) : undefined,
+    unit: String(d.unit ?? d.satuan ?? 'Box'),
+    stock: Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0,
+    minStock: Number(d.minStock ?? d.minimumStock ?? d.stokMinimum ?? 5) || 0,
+    buyPrice: Number(d.buyPrice ?? d.purchasePrice ?? d.hna ?? d.hargaBeli ?? 0) || 0,
+    buyDiscountPercent: Number(d.buyDiscountPercent ?? d.discountPercent ?? 0) || 0,
+    includeTax11: Boolean(d.includeTax11 ?? false),
+    marginPercent: Number(d.marginPercent ?? 25) || 0,
+    sellPrice: Number(d.sellPrice ?? d.hargaJual ?? 0) || 0,
+    hasCustomSellPrice: Boolean(d.hasCustomSellPrice ?? false),
+    unitsPerPack: Math.max(1, Number(d.unitsPerPack ?? d.isiPerKemasan ?? 1) || 1),
+    retailUnitName: String(d.retailUnitName ?? d.satuanEceran ?? 'Strip'),
+    retailSellPrice: Number(d.retailSellPrice ?? d.hargaEceran ?? 0) || 0,
+    hasCustomRetailPrice: Boolean(d.hasCustomRetailPrice ?? false),
+    pbfDiscountStatus: normalizePbfStatus(d.pbfDiscountStatus) as PbfDiscountStatus,
+    pbfDiscountPercent: Number(d.pbfDiscountPercent ?? 0) || 0,
+    pbfHnaPerUnit: Number(d.pbfHnaPerUnit ?? 0) || 0,
+    pbfDiscountSupplier: d.pbfDiscountSupplier ? String(d.pbfDiscountSupplier) : undefined,
+    pbfDiscountUpdatedAtMillis: Number(d.pbfDiscountUpdatedAtMillis ?? 0) || 0,
+    pricingUpdatedAtMillis: Number(d.pricingUpdatedAtMillis ?? 0) || 0,
+    updatedByUid: d.updatedByUid ? String(d.updatedByUid) : undefined,
+    batches,
+    location: d.rackLocation
+      ? String(d.rackLocation)
+      : d.location
+      ? String(d.location)
+      : d.rak
+      ? String(d.rak)
+      : undefined,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    _stockKey: stockKey,
+  };
+}
+
+export function mapMovementDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): StockMovement {
+  const d = (snap.data() || {}) as Record<string, unknown>;
+  const qtyDelta = Number(d.delta ?? d.quantityDelta ?? d.quantityChange ?? d.quantity ?? 0) || 0;
+  const reasonStr = String(d.reason ?? '');
+  const type = d.type
+    ? String(d.type)
+    : d.movementType
+    ? String(d.movementType)
+    : inferMovementType(reasonStr, qtyDelta);
+
+  return {
+    id: snap.id,
+    medicineId: String(d.medicineId ?? ''),
+    medicineName: String(d.medicineName ?? d.namaObat ?? 'Obat'),
+    type,
+    quantityDelta: qtyDelta,
+    unit: String(d.unit ?? d.satuan ?? 'Box'),
+    batchNumber: d.batchNumber ? String(d.batchNumber) : undefined,
+    reason: reasonStr || undefined,
+    invoiceNumber: d.invoiceNumber ? String(d.invoiceNumber) : extractInvoiceFromReason(reasonStr),
+    receiptNumber: d.receiptNumber ? String(d.receiptNumber) : extractReceiptFromReason(reasonStr),
+    performedBy: d.actorName ? String(d.actorName) : d.performedBy ? String(d.performedBy) : undefined,
+    performedByUid: d.actorUid ? String(d.actorUid) : d.performedByUid ? String(d.performedByUid) : undefined,
+    totalPrice: d.totalPrice !== undefined ? Number(d.totalPrice) : undefined,
+    createdAt: d.createdAt,
+    timestamp: toMillis(d.createdAt) || Number(d.timestamp) || Date.now(),
+  };
+}
+
+export function mapInvoiceDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): InvoiceRecord {
+  const d = (snap.data() || {}) as Record<string, unknown>;
+  const rawItems = Array.isArray(d.items) ? d.items : [];
+  const ppnIncluded = Boolean(d.ppnIncludedInLinePrices ?? d.hasPpn11 ?? d.includeTax11 ?? false);
+
+  const items: InvoiceItem[] = rawItems.map((it, idx) => {
+    const r = (it || {}) as Record<string, unknown>;
+    const qty = Number(r.quantity ?? 0) || 0;
+    const buyPrice = Number(r.buyPrice ?? 0) || 0;
+    const disc = Number(r.discountPercent ?? 0) || 0;
+    const linePrinted = Number(r.lineTotalPrinted ?? r.subtotal ?? 0) || 0;
+    const computedSub = linePrinted > 0 ? linePrinted : Math.round(qty * buyPrice * (1 - disc / 100));
+    const expiryMs = Number(r.expiryDateMillis ?? 0) || 0;
+    const expiryIso =
+      (typeof r.expiryDate === 'string' && r.expiryDate.trim()) ||
+      (expiryMs > 0 ? millisToIsoDate(expiryMs) : '');
+
+    return {
+      id: String(r.id || `item_${idx}`),
+      rawName: String(r.medicineName ?? r.rawName ?? r.name ?? ''),
+      name: String(r.medicineName ?? r.name ?? r.rawName ?? 'Item'),
+      manufacturer: r.manufacturer ? String(r.manufacturer) : undefined,
+      category: r.category ? String(r.category) : undefined,
+      batchNumber: String(r.batchNumber ?? ''),
+      expiryDate: expiryIso,
+      quantity: qty,
+      unit: String(r.unit ?? 'Box'),
+      buyPrice,
+      discountPercent: disc,
+      taxIncluded: Boolean(r.priceIncludesPpn ?? r.taxIncluded ?? ppnIncluded),
+      subtotal: computedSub,
+      unitsPerPack: Math.max(1, Number(r.unitsPerPack ?? 1) || 1),
+      retailUnitName: String(r.retailUnitName ?? 'Strip'),
+      matchedMedicineId: r.medicineId
+        ? String(r.medicineId)
+        : r.matchedMedicineId
+        ? String(r.matchedMedicineId)
+        : undefined,
+    };
+  });
+
+  let paymentStatus: InvoicePaymentStatus = 'UNPAID';
+  if (typeof d.isPaid === 'boolean') {
+    paymentStatus = d.isPaid ? 'PAID' : 'UNPAID';
+  } else {
+    const statusRaw = String(d.paymentStatus ?? d.statusBayar ?? 'UNPAID').toUpperCase();
+    paymentStatus =
+      statusRaw === 'PAID' || statusRaw === 'LUNAS'
+        ? 'PAID'
+        : statusRaw === 'PARTIAL'
+        ? 'PARTIAL'
+        : 'UNPAID';
+  }
+
+  const totalAmount = Number(d.totalAmount ?? d.subtotal ?? 0) || 0;
+  const statedTax = Number(d.statedTaxAmount ?? d.ppnAmount ?? 0) || 0;
+  const statedGrand = Number(d.statedGrandTotal ?? d.grandTotal ?? d.total ?? totalAmount) || totalAmount;
+  const paidAtMs = Number(d.paidAtMillis ?? 0) || 0;
+
+  return {
+    id: snap.id,
+    invoiceNumber: String(d.invoiceNumber ?? d.noFaktur ?? snap.id),
+    supplierName: String(d.supplierName ?? d.supplier ?? 'PBF Umum'),
+    invoiceDate: String(d.invoiceDateIso ?? d.invoiceDate ?? d.tanggal ?? ''),
+    dueDate: d.dueDateIso
+      ? String(d.dueDateIso)
+      : d.dueDate
+      ? String(d.dueDate)
+      : d.jatuhTempo
+      ? String(d.jatuhTempo)
+      : undefined,
+    paymentStatus,
+    paidAt: paidAtMs > 0 ? new Date(paidAtMs).toISOString() : d.paidAt ? String(d.paidAt) : null,
+    hasPpn11: ppnIncluded,
+    subtotal: totalAmount,
+    totalDiscount: Number(d.totalDiscount ?? 0) || 0,
+    ppnAmount: statedTax,
+    grandTotal: statedGrand,
+    pageCount: d.pageCount !== undefined ? Number(d.pageCount) : 1,
+    items,
+    createdBy: d.actorName ? String(d.actorName) : d.createdBy ? String(d.createdBy) : undefined,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+  };
+}
+
+// --- User & Warehouse Operations (strictly matches rules) ---
+
+export async function getOrCreateUserProfile(user: {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
   try {
-    await updateDoc(doc(db, 'warehouses', warehouse.id), {
-      memberUids: arrayUnion(uid),
+    const ref = doc(db, 'users', user.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data() as Record<string, unknown>;
+      return {
+        userId: String(data.userId ?? user.uid),
+        displayName: String(data.displayName ?? user.displayName ?? user.email ?? 'Pengguna'),
+        email: user.email ?? undefined,
+        photoURL: user.photoURL ?? undefined,
+        activeWarehouseId: data.activeWarehouseId ? String(data.activeWarehouseId) : null,
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      };
+    }
+
+    // Rules require activeWarehouseId to be a valid non-empty ID matching ^[a-zA-Z0-9_\-]+$
+    const defaultWarehouseId = sanitizeId(`wh_${user.uid}`, 'wh');
+    const displayName = cleanStr(user.displayName || user.email, 80, 'Pengguna ApotekKu');
+    await setDoc(ref, {
+      userId: user.uid,
+      displayName,
+      activeWarehouseId: defaultWarehouseId,
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     return {
-      ...warehouse,
-      memberUids: [...warehouse.memberUids, uid],
+      userId: user.uid,
+      displayName,
+      email: user.email ?? undefined,
+      photoURL: user.photoURL ?? undefined,
+      activeWarehouseId: defaultWarehouseId,
     };
-  } catch {
-    // Rules may disallow updating memberUids directly; leave as-is and let caller surface diagnostics
-    return warehouse;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
 export async function listUserWarehouses(uid: string): Promise<Warehouse[]> {
   const path = 'warehouses';
-  const mapDoc = (d: QueryDocumentSnapshot): Warehouse => {
-    const data = d.data() as Record<string, unknown>;
-    return {
-      id: d.id,
-      name: String(data.name ?? 'Gudang Apotek'),
-      ownerId: String(data.ownerId ?? ''),
-      inviteCode: String(data.inviteCode ?? ''),
-      memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
-    };
-  };
-
   try {
+    // Rules enforce: allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids)
     const q = query(collection(db, 'warehouses'), where('memberUids', 'array-contains', uid), limit(20));
     const snap = await getDocs(q);
-    if (!snap.empty) return snap.docs.map(mapDoc);
-  } catch (err) {
-    if (!isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
-  }
-
-  // Secondary lookup by ownerId in case Android warehouse docs omit memberUids
-  try {
-    const qOwner = query(collection(db, 'warehouses'), where('ownerId', '==', uid), limit(20));
-    const snapOwner = await getDocs(qOwner);
-    return snapOwner.docs.map(mapDoc);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        name: String(data.name ?? 'Gudang Apotek'),
+        ownerId: String(data.ownerId ?? ''),
+        inviteCode: String(data.inviteCode ?? ''),
+        memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      };
+    });
   } catch (err) {
     if (isPermissionDeniedError(err)) return [];
     handleFirestoreError(err, OperationType.LIST, path);
@@ -322,6 +490,7 @@ export async function getWarehouseById(warehouseId: string): Promise<Warehouse |
       updatedAt: data.updatedAt,
     };
   } catch (err) {
+    if (isPermissionDeniedError(err)) return null;
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
@@ -330,7 +499,7 @@ export async function setActiveWarehouse(uid: string, warehouseId: string): Prom
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
-      activeWarehouseId: warehouseId,
+      activeWarehouseId: sanitizeId(warehouseId, 'wh'),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -339,7 +508,7 @@ export async function setActiveWarehouse(uid: string, warehouseId: string): Prom
 }
 
 export async function createWarehouse(uid: string, name: string): Promise<Warehouse> {
-  const cleanName = name.trim().slice(0, 80);
+  const cleanName = cleanStr(name, 80);
   if (!cleanName) throw new Error('Nama gudang wajib diisi.');
   const inviteCode = generateInviteCode();
   const whRef = doc(collection(db, 'warehouses'));
@@ -420,71 +589,41 @@ export async function joinWarehouseByCode(uid: string, rawCode: string): Promise
   }
 }
 
-export async function loadWarehouseMembers(memberUids: string[]): Promise<UserProfile[]> {
+export async function loadWarehouseMembers(
+  memberUids: string[],
+  currentUser: UserProfile
+): Promise<UserProfile[]> {
   if (!memberUids.length) return [];
-  const results: UserProfile[] = [];
-  for (const uid of memberUids.slice(0, 20)) {
-    try {
-      const snap = await getDoc(doc(db, 'users', uid));
-      if (snap.exists()) {
-        const d = snap.data() as Record<string, unknown>;
-        results.push({
-          userId: uid,
-          displayName: String(d.displayName ?? `Anggota ${uid.slice(0, 6)}`),
-          email: d.email ? String(d.email) : undefined,
-          activeWarehouseId: d.activeWarehouseId ? String(d.activeWarehouseId) : null,
-        });
-      } else {
-        results.push({
-          userId: uid,
-          displayName: `Anggota (${uid.slice(0, 6)})`,
-        });
-      }
-    } catch {
-      results.push({
-        userId: uid,
-        displayName: `Anggota (${uid.slice(0, 6)})`,
-      });
+  // Rules only allow reading own users/{uid} document, so avoid unauthorized reads on other members.
+  return memberUids.slice(0, 20).map((uid) => {
+    if (uid === currentUser.userId) {
+      return currentUser;
     }
-  }
-  return results;
+    return {
+      userId: uid,
+      displayName: `Anggota (${uid.slice(0, 6)})`,
+    };
+  });
 }
 
-export async function regenerateInviteCode(warehouse: Warehouse): Promise<string> {
-  const newCode = generateInviteCode();
-  try {
-    const batch = writeBatch(db);
-    if (warehouse.inviteCode) {
-      batch.delete(doc(db, 'warehouse_invites', warehouse.inviteCode));
-    }
-    batch.set(doc(db, 'warehouse_invites', newCode), {
-      warehouseId: warehouse.id,
-      warehouseName: warehouse.name,
-      ownerId: warehouse.ownerId,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.update(doc(db, 'warehouses', warehouse.id), {
-      inviteCode: newCode,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
-    return newCode;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `warehouses/${warehouse.id}`);
-  }
-}
-
-// --- Medicines (real-time listener bounded for quota efficiency) ---
+// --- Medicines (ALL list queries MUST filter where('memberUids', 'array-contains', uid)) ---
 
 export function subscribeMedicines(
   warehouseId: string,
+  uid: string,
   onData: (items: Medicine[]) => void,
   onError: (err: Error) => void,
-  maxItems = 100
+  maxItems?: number
 ): Unsubscribe {
   const path = `warehouses/${warehouseId}/medicines`;
-  const q = query(collection(db, path), limit(maxItems));
+  const q =
+    maxItems && maxItems > 0
+      ? query(
+          collection(db, path),
+          where('memberUids', 'array-contains', uid),
+          limit(maxItems)
+        )
+      : query(collection(db, path), where('memberUids', 'array-contains', uid));
   return onSnapshot(
     q,
     (snap) => {
@@ -497,89 +636,120 @@ export function subscribeMedicines(
   );
 }
 
-export async function saveMedicine(
-  warehouseId: string,
-  medicine: Omit<Medicine, 'id' | 'createdAt' | 'updatedAt' | '_stockKey'>,
-  existingId?: string,
-  existingStockKey: 'stock' | 'stok' = 'stock',
-  user?: { uid: string; name: string },
-  initialStockReason?: string
-): Promise<string> {
-  const path = `warehouses/${warehouseId}/medicines`;
+function buildStrictMedicinePayload(params: {
+  warehouseId: string;
+  memberUids: string[];
+  actorUid: string;
+  medicine: Omit<Medicine, 'id' | 'createdAt' | 'updatedAt' | '_stockKey'>;
+  docIdHint?: string;
+}): Record<string, unknown> {
+  const { warehouseId, memberUids, actorUid, medicine, docIdHint } = params;
+  const nowMs = Date.now();
   const sortedBatches = sortBatchesFEFO(medicine.batches || []);
+  const earliest = sortedBatches.find((b) => b.quantity > 0) || sortedBatches[0];
+  const fallbackExpiryMs = nowMs + DEFAULT_EXPIRY_OFFSET_MS;
+  const expiryDateMillis = earliest
+    ? earliest.expiryDateMillis && earliest.expiryDateMillis > 0
+      ? Math.floor(earliest.expiryDateMillis)
+      : isoDateToMillis(earliest.expiryDate, fallbackExpiryMs)
+    : fallbackExpiryMs;
+
+  const barcode = cleanStr(
+    medicine.barcode,
+    64,
+    docIdHint ? sanitizeId(docIdHint, 'BC').slice(0, 32) : `BC${nowMs.toString(36).toUpperCase()}`
+  );
+  const stockInt = clampInt(medicine.stock, 0, 10_000_000);
+  const buyPriceInt = clampInt(medicine.buyPrice, 0, 1_000_000_000);
+  const sellPriceInt = clampInt(medicine.sellPrice, 0, 1_000_000_000);
+  const retailSellPriceInt = clampInt(medicine.retailSellPrice, 0, 1_000_000_000);
+  const pbfStatus = normalizePbfStatus(medicine.pbfDiscountStatus);
+
   const payload: Record<string, unknown> = {
-    name: medicine.name.trim(),
-    category: medicine.category,
-    manufacturer: medicine.manufacturer || '',
-    unit: medicine.unit || 'Box',
-    minStock: Number(medicine.minStock) || 0,
-    buyPrice: Number(medicine.buyPrice) || 0,
-    buyDiscountPercent: Number(medicine.buyDiscountPercent) || 0,
-    includeTax11: Boolean(medicine.includeTax11),
-    marginPercent: Number(medicine.marginPercent) || 0,
-    sellPrice: Number(medicine.sellPrice) || 0,
+    warehouseId,
+    memberUids: sanitizeMemberUids(memberUids, actorUid),
+    barcode,
+    name: cleanStr(medicine.name, 120, 'Obat Tanpa Nama'),
+    genericName: cleanStr(medicine.genericName, 120, ''),
+    category: cleanStr(medicine.category, 60, 'Lainnya'),
+    unit: cleanStr(medicine.unit, 30, 'Box'),
+    rackLocation: cleanStr(medicine.location, 60, '-'),
+    buyPrice: buyPriceInt,
+    stock: stockInt,
+    minStock: clampInt(medicine.minStock, 0, 10_000_000),
+    batchNumber: cleanStr(earliest?.batchNumber, 60, ''),
+    supplierName: cleanStr(medicine.supplier, 100, ''),
+    manufacturer: cleanStr(medicine.manufacturer, 100, ''),
+    expiryDateMillis: clampInt(expiryDateMillis, 1, 9_999_999_999_999),
+    batches: buildStrictBatches(sortedBatches, buyPriceInt),
+    sellPrice: sellPriceInt,
     hasCustomSellPrice: Boolean(medicine.hasCustomSellPrice),
-    unitsPerPack: Math.max(1, Number(medicine.unitsPerPack) || 1),
-    retailUnitName: medicine.retailUnitName || 'Strip',
-    retailSellPrice: Number(medicine.retailSellPrice) || 0,
+    buyDiscountPercent: clampFloat(medicine.buyDiscountPercent, 0, 95),
+    includeTax11: Boolean(medicine.includeTax11),
+    marginPercent: clampFloat(medicine.marginPercent, 0, 500),
+    unitsPerPack: clampInt(medicine.unitsPerPack, 1, 5000),
+    retailUnitName: cleanStr(medicine.retailUnitName, 24, 'Strip'),
+    retailSellPrice: retailSellPriceInt,
     hasCustomRetailPrice: Boolean(medicine.hasCustomRetailPrice),
-    pbfDiscountStatus: medicine.pbfDiscountStatus || 'NONE',
-    pbfDiscountPercent: Number(medicine.pbfDiscountPercent) || 0,
-    pbfHnaPerUnit: Number(medicine.pbfHnaPerUnit) || 0,
-    pbfDiscountSupplier: medicine.pbfDiscountSupplier || '',
-    batches: sortedBatches,
+    pbfDiscountStatus: pbfStatus,
+    pbfDiscountPercent: clampFloat(medicine.pbfDiscountPercent, 0, 95),
+    pbfHnaPerUnit: clampFloat(medicine.pbfHnaPerUnit, 0, 1_000_000_000),
+    pbfDiscountSupplier: cleanStr(medicine.pbfDiscountSupplier ?? medicine.supplier, 100, ''),
+    pbfDiscountUpdatedAtMillis: clampInt(medicine.pbfDiscountUpdatedAtMillis ?? (pbfStatus !== 'UNRECORDED' ? nowMs : 0), 0, 9_999_999_999_999),
+    pricingUpdatedAtMillis: clampInt(medicine.pricingUpdatedAtMillis ?? nowMs, 0, 9_999_999_999_999),
+    updatedByUid: actorUid,
     updatedAt: serverTimestamp(),
   };
 
-  if (medicine.genericName !== undefined) payload.genericName = medicine.genericName;
-  if (medicine.supplier !== undefined) payload.supplier = medicine.supplier;
-  if (medicine.barcode !== undefined) payload.barcode = medicine.barcode;
-  if (medicine.registrationNumber !== undefined) payload.registrationNumber = medicine.registrationNumber;
-  if (medicine.dosageForm !== undefined) payload.dosageForm = medicine.dosageForm;
-  if (medicine.notes !== undefined) payload.notes = medicine.notes;
-  if (medicine.location !== undefined) payload.location = medicine.location;
+  return payload;
+}
 
-  // Keep Android ApotekKu stock key synchronized
-  const stockNum = Number(medicine.stock) || 0;
-  payload.stock = stockNum;
-  if (existingStockKey === 'stok') {
-    payload.stok = stockNum;
-  }
-  const earliest = sortedBatches.find((b) => b.quantity > 0) || sortedBatches[0];
-  if (earliest) {
-    payload.expiryDate = earliest.expiryDate || '';
-    payload.batchNumber = earliest.batchNumber || '';
-  }
+export async function saveMedicine(
+  warehouseId: string,
+  memberUids: string[],
+  medicine: Omit<Medicine, 'id' | 'createdAt' | 'updatedAt' | '_stockKey'>,
+  user: { uid: string; name: string },
+  existingId?: string,
+  initialStockReason?: string
+): Promise<string> {
+  const path = `warehouses/${warehouseId}/medicines`;
+  const payload = buildStrictMedicinePayload({
+    warehouseId,
+    memberUids,
+    actorUid: user.uid,
+    medicine,
+    docIdHint: existingId,
+  });
 
   try {
     if (existingId) {
       await updateDoc(doc(db, path, existingId), payload);
       return existingId;
     }
-    const created = await addDoc(collection(db, path), {
+
+    const createdRef = doc(collection(db, path));
+    // Guarantee barcode is non-empty even if user left it blank
+    if (!medicine.barcode?.trim()) {
+      payload.barcode = sanitizeId(createdRef.id, 'BC').slice(0, 32);
+    }
+    await setDoc(createdRef, {
       ...payload,
-      stok: stockNum,
       createdAt: serverTimestamp(),
     });
-    if (stockNum > 0 && user) {
-      await recordStockMovement(warehouseId, {
-        medicineId: created.id,
-        medicineName: medicine.name.trim(),
-        type: 'IN',
-        quantityDelta: stockNum,
-        quantityBefore: 0,
-        quantityAfter: stockNum,
-        unit: medicine.unit || 'Box',
-        batchNumber: earliest?.batchNumber || '',
-        expiryDate: earliest?.expiryDate || '',
-        unitPrice: Number(medicine.buyPrice) || 0,
-        totalPrice: stockNum * (Number(medicine.buyPrice) || 0),
-        reason: initialStockReason || 'Stok awal obat baru',
-        performedBy: user.name,
-        performedByUid: user.uid,
+
+    const stockInt = clampInt(medicine.stock, 0, 10_000_000);
+    if (stockInt > 0) {
+      await recordStockMovement(warehouseId, memberUids, {
+        medicineId: createdRef.id,
+        medicineName: cleanStr(medicine.name, 120, 'Obat'),
+        delta: stockInt,
+        reason: initialStockReason || '[IN] Stok awal obat baru',
+        batchNumber: cleanStr(payload.batchNumber, 60, ''),
+        actorUid: user.uid,
+        actorName: user.name,
       });
     }
-    return created.id;
+    return createdRef.id;
   } catch (err) {
     handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -596,8 +766,9 @@ export async function removeMedicine(warehouseId: string, medicineId: string): P
 
 export async function quickAdjustStock(
   warehouseId: string,
+  memberUids: string[],
   medicine: Medicine,
-  delta: number,
+  deltaInput: number,
   options: {
     type: 'IN' | 'OUT' | 'ADJUST' | 'OPNAME';
     reason: string;
@@ -607,75 +778,107 @@ export async function quickAdjustStock(
   }
 ): Promise<void> {
   const path = `warehouses/${warehouseId}/medicines/${medicine.id}`;
-  const before = Number(medicine.stock) || 0;
-  const after = Math.max(0, Number((before + delta).toFixed(4)));
-  const updatedBatches = sortBatchesFEFO([...(medicine.batches || [])]);
+  const before = clampInt(medicine.stock, 0, 10_000_000);
+  const deltaInt = Math.round(deltaInput);
+  const after = Math.max(0, before + deltaInt);
+  const actualDelta = after - before;
+  if (actualDelta === 0) return;
 
-  if (delta > 0) {
+  const updatedBatches = sortBatchesFEFO([...(medicine.batches || [])]);
+  if (actualDelta > 0) {
     const bn = (options.batchNumber || '').trim() || 'ADJUST';
-    const ed = options.expiryDate || '';
+    const ed = options.expiryDate || updatedBatches[0]?.expiryDate || '';
     const idx = updatedBatches.findIndex((b) => b.batchNumber === bn && b.expiryDate === ed);
     if (idx >= 0) {
-      updatedBatches[idx] = { ...updatedBatches[idx], quantity: updatedBatches[idx].quantity + delta };
+      updatedBatches[idx] = {
+        ...updatedBatches[idx],
+        quantity: clampInt(updatedBatches[idx].quantity + actualDelta, 0, 10_000_000),
+      };
     } else {
       updatedBatches.push({
         id: makeId('b'),
         batchNumber: bn,
         expiryDate: ed,
-        quantity: delta,
+        quantity: actualDelta,
         buyPrice: medicine.buyPrice,
       });
     }
-  } else if (delta < 0 && updatedBatches.length > 0) {
-    let rem = Math.abs(delta);
+  } else if (actualDelta < 0 && updatedBatches.length > 0) {
+    let rem = Math.abs(actualDelta);
     for (let i = 0; i < updatedBatches.length && rem > 0; i++) {
       const take = Math.min(updatedBatches[i].quantity, rem);
-      updatedBatches[i] = { ...updatedBatches[i], quantity: Number((updatedBatches[i].quantity - take).toFixed(4)) };
+      updatedBatches[i] = {
+        ...updatedBatches[i],
+        quantity: clampInt(updatedBatches[i].quantity - take, 0, 10_000_000),
+      };
       rem -= take;
     }
   }
 
   const cleanBatches = sortBatchesFEFO(updatedBatches.filter((b) => b.quantity > 0));
-  const payload: Record<string, unknown> = {
-    stock: after,
-    batches: cleanBatches,
-    updatedAt: serverTimestamp(),
-  };
-  if (medicine._stockKey === 'stok') payload.stok = after;
+  const payload = buildStrictMedicinePayload({
+    warehouseId,
+    memberUids: medicine.memberUids?.length ? medicine.memberUids : memberUids,
+    actorUid: options.user.uid,
+    docIdHint: medicine.id,
+    medicine: {
+      ...medicine,
+      stock: after,
+      batches: cleanBatches,
+    },
+  });
 
   try {
     await updateDoc(doc(db, path), payload);
-    await recordStockMovement(warehouseId, {
+    const taggedReason = options.reason.startsWith('[')
+      ? options.reason
+      : `[${options.type}] ${options.reason}`;
+    await recordStockMovement(warehouseId, memberUids, {
       medicineId: medicine.id,
       medicineName: medicine.name,
-      type: options.type,
-      quantityDelta: after - before,
-      quantityBefore: before,
-      quantityAfter: after,
-      unit: medicine.unit,
+      delta: actualDelta,
+      reason: taggedReason,
       batchNumber: options.batchNumber || cleanBatches[0]?.batchNumber || '',
-      expiryDate: options.expiryDate || cleanBatches[0]?.expiryDate || '',
-      reason: options.reason,
-      performedBy: options.user.name,
-      performedByUid: options.user.uid,
+      actorUid: options.user.uid,
+      actorName: options.user.name,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
-// --- Stock Movements (paginated to save Firestore daily reads!) ---
+// --- Stock Movements (EXACT 11 keys per firestore.rules!) ---
 
 export async function recordStockMovement(
   warehouseId: string,
-  movement: Omit<StockMovement, 'id' | 'createdAt' | 'timestamp'>
-): Promise<string> {
+  memberUids: string[],
+  movement: {
+    medicineId: string;
+    medicineName: string;
+    delta: number;
+    reason: string;
+    batchNumber?: string;
+    actorUid: string;
+    actorName: string;
+  }
+): Promise<string | null> {
+  const deltaInt = clampInt(movement.delta, -10_000_000, 10_000_000);
+  if (deltaInt === 0) return null; // Rules forbid delta == 0
+
   const path = `warehouses/${warehouseId}/stock_movements`;
   try {
     const ref = await addDoc(collection(db, path), {
-      ...movement,
-      timestamp: Date.now(),
+      warehouseId,
+      memberUids: sanitizeMemberUids(memberUids, movement.actorUid),
+      medicineId: sanitizeId(movement.medicineId, 'med'),
+      medicineName: cleanStr(movement.medicineName, 120, 'Obat'),
+      delta: deltaInt,
+      reason: cleanStr(movement.reason, 160, 'Mutasi stok'),
+      batchNumber: cleanStr(movement.batchNumber, 60, ''),
+      actorUid: movement.actorUid,
+      actorName: cleanStr(movement.actorName, 80, 'Petugas'),
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
     return ref.id;
   } catch (err) {
@@ -685,14 +888,15 @@ export async function recordStockMovement(
 
 export async function fetchMovementsPage(
   warehouseId: string,
+  uid: string,
   pageSize = 30,
   cursor?: DocumentSnapshot | null
 ): Promise<{ items: StockMovement[]; lastDoc: DocumentSnapshot | null; hasMore: boolean }> {
   const path = `warehouses/${warehouseId}/stock_movements`;
   try {
     const constraints = cursor
-      ? [orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize)]
-      : [orderBy('createdAt', 'desc'), limit(pageSize)];
+      ? [where('memberUids', 'array-contains', uid), orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize)]
+      : [where('memberUids', 'array-contains', uid), orderBy('createdAt', 'desc'), limit(pageSize)];
     const q = query(collection(db, path), ...constraints);
     const snap = await getDocs(q);
     return {
@@ -701,12 +905,15 @@ export async function fetchMovementsPage(
       hasMore: snap.docs.length === pageSize,
     };
   } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      throw err;
-    }
+    if (isPermissionDeniedError(err)) throw err;
     if (isMissingIndexError(err)) {
       try {
-        const qFallback = query(collection(db, path), limit(pageSize));
+        // Composite index missing: keep memberUids filter and sort client-side!
+        const qFallback = query(
+          collection(db, path),
+          where('memberUids', 'array-contains', uid),
+          limit(Math.max(pageSize, 100))
+        );
         const snap = await getDocs(qFallback);
         const sorted = snap.docs
           .map(mapMovementDoc)
@@ -723,13 +930,22 @@ export async function fetchMovementsPage(
 
 export function subscribeRecentMovements(
   warehouseId: string,
+  uid: string,
   pageSize: number,
   onData: (items: StockMovement[], lastDoc: DocumentSnapshot | null) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
   const path = `warehouses/${warehouseId}/stock_movements`;
-  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(pageSize));
-  return onSnapshot(
+  let fallbackUnsub: Unsubscribe | null = null;
+
+  const q = query(
+    collection(db, path),
+    where('memberUids', 'array-contains', uid),
+    orderBy('createdAt', 'desc'),
+    limit(pageSize)
+  );
+
+  const mainUnsub = onSnapshot(
     q,
     (snap) => {
       const items = snap.docs.map(mapMovementDoc);
@@ -737,23 +953,48 @@ export function subscribeRecentMovements(
       onData(items, lastDoc);
     },
     (err) => {
+      if (isMissingIndexError(err)) {
+        // Fallback live listener WITHOUT orderBy so it works immediately without a composite index
+        const qFallback = query(
+          collection(db, path),
+          where('memberUids', 'array-contains', uid),
+          limit(pageSize)
+        );
+        fallbackUnsub = onSnapshot(
+          qFallback,
+          (snap) => {
+            const items = snap.docs
+              .map(mapMovementDoc)
+              .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+            onData(items, null);
+          },
+          (fbErr) => onError(fbErr)
+        );
+        return;
+      }
       onError(err);
     }
   );
+
+  return () => {
+    mainUnsub();
+    if (fallbackUnsub) fallbackUnsub();
+  };
 }
 
-// --- Invoices Archive ---
+// --- Invoices Archive (strictly matches firestore.rules) ---
 
 export async function fetchInvoicesPage(
   warehouseId: string,
+  uid: string,
   pageSize = 30,
   cursor?: DocumentSnapshot | null
 ): Promise<{ items: InvoiceRecord[]; lastDoc: DocumentSnapshot | null; hasMore: boolean }> {
   const path = `warehouses/${warehouseId}/invoices`;
   try {
     const constraints = cursor
-      ? [orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize)]
-      : [orderBy('createdAt', 'desc'), limit(pageSize)];
+      ? [where('memberUids', 'array-contains', uid), orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize)]
+      : [where('memberUids', 'array-contains', uid), orderBy('createdAt', 'desc'), limit(pageSize)];
     const snap = await getDocs(query(collection(db, path), ...constraints));
     return {
       items: snap.docs.map(mapInvoiceDoc),
@@ -761,17 +1002,16 @@ export async function fetchInvoicesPage(
       hasMore: snap.docs.length === pageSize,
     };
   } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      throw err;
-    }
+    if (isPermissionDeniedError(err)) throw err;
     if (isMissingIndexError(err)) {
       try {
-        const snap = await getDocs(query(collection(db, path), limit(pageSize)));
-        return {
-          items: snap.docs.map(mapInvoiceDoc),
-          lastDoc: null,
-          hasMore: false,
-        };
+        const snap = await getDocs(
+          query(collection(db, path), where('memberUids', 'array-contains', uid), limit(pageSize))
+        );
+        const sorted = snap.docs
+          .map(mapInvoiceDoc)
+          .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+        return { items: sorted, lastDoc: null, hasMore: false };
       } catch (fbErr) {
         if (isPermissionDeniedError(fbErr)) throw fbErr;
         handleFirestoreError(fbErr, OperationType.LIST, path);
@@ -783,12 +1023,65 @@ export async function fetchInvoicesPage(
 
 export async function saveInvoice(
   warehouseId: string,
-  invoice: Omit<InvoiceRecord, 'id' | 'createdAt' | 'updatedAt'>
+  memberUids: string[],
+  invoice: Omit<InvoiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  user: { uid: string; name: string },
+  linkedItems: Array<{ item: InvoiceItem; medicineId: string }>
 ): Promise<string> {
   const path = `warehouses/${warehouseId}/invoices`;
+  const validLines = linkedItems.slice(0, 40).map(({ item, medicineId }) => {
+    const qty = clampInt(item.quantity, 1, 10_000_000);
+    const buyPrice = clampInt(item.buyPrice, 0, 1_000_000_000);
+    const expiryMs = isoDateToMillis(item.expiryDate, 0);
+    return {
+      medicineId: sanitizeId(medicineId, 'med'),
+      medicineName: cleanStr(item.name || item.rawName, 120, 'Obat'),
+      quantity: qty,
+      unit: cleanStr(item.unit, 30, 'Box'),
+      buyPrice,
+      batchNumber: cleanStr(item.batchNumber, 60, ''),
+      manufacturer: cleanStr(item.manufacturer, 100, ''),
+      expiryDateMillis: clampInt(expiryMs, 0, 9_999_999_999_999),
+      hnaPerUnit: clampInt(item.buyPrice, 0, 1_000_000_000),
+      discountPercent: clampFloat(item.discountPercent, 0, 95),
+      bonusQuantity: 0,
+      lineTotalPrinted: clampInt(item.subtotal, 0, 1_000_000_000),
+      priceIncludesPpn: Boolean(item.taxIncluded ?? invoice.hasPpn11),
+    };
+  });
+
+  if (validLines.length === 0) {
+    throw new Error('Faktur minimal memiliki 1 item.');
+  }
+
+  const totalUnits = clampInt(
+    validLines.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0),
+    1,
+    10_000_000
+  );
+  const totalAmount = clampInt(invoice.subtotal, 0, 1_000_000_000);
+  const isPaid = invoice.paymentStatus === 'PAID';
+
   try {
     const ref = await addDoc(collection(db, path), {
-      ...invoice,
+      warehouseId,
+      memberUids: sanitizeMemberUids(memberUids, user.uid),
+      invoiceNumber: cleanStr(invoice.invoiceNumber, 64, `INV-${Date.now().toString(36)}`),
+      supplierName: cleanStr(invoice.supplierName, 100, 'PBF Umum'),
+      invoiceDateIso: cleanStr(invoice.invoiceDate, 32, ''),
+      dueDateIso: cleanStr(invoice.dueDate, 32, ''),
+      totalItems: validLines.length,
+      totalUnits,
+      totalAmount,
+      statedTaxAmount: clampInt(invoice.ppnAmount, 0, 1_000_000_000),
+      statedGrandTotal: clampInt(invoice.grandTotal || totalAmount, 0, 1_000_000_000),
+      ppnIncludedInLinePrices: Boolean(invoice.hasPpn11),
+      pageCount: clampInt(invoice.pageCount ?? 1, 1, 20),
+      isPaid,
+      paidAtMillis: isPaid ? Date.now() : 0,
+      items: validLines,
+      actorUid: user.uid,
+      actorName: cleanStr(user.name, 80, 'Petugas'),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -804,10 +1097,12 @@ export async function updateInvoicePaymentStatus(
   paymentStatus: InvoicePaymentStatus
 ): Promise<void> {
   const path = `warehouses/${warehouseId}/invoices/${invoiceId}`;
+  const isPaid = paymentStatus === 'PAID';
   try {
+    // Rules allow ONLY ['memberUids', 'isPaid', 'paidAtMillis', 'updatedAt'] on update
     await updateDoc(doc(db, path), {
-      paymentStatus,
-      paidAt: paymentStatus === 'PAID' ? new Date().toISOString() : null,
+      isPaid,
+      paidAtMillis: isPaid ? Date.now() : 0,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {

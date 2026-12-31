@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Check, RefreshCw, Plus, KeyRound, Users, Database } from 'lucide-react';
+import { Copy, Check, Plus, KeyRound, Users, Database } from 'lucide-react';
 import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../lib/firebase';
-import { loadWarehouseMembers, regenerateInviteCode } from '../lib/firestoreRepo';
+import { loadWarehouseMembers } from '../lib/firestoreRepo';
 import type { UserProfile, Warehouse } from '../types/apotek';
 
 export const SyncView: React.FC<{
@@ -11,7 +11,6 @@ export const SyncView: React.FC<{
   onSwitchWarehouse: (wh: Warehouse) => Promise<void>;
   onCreateWarehouse: (name: string) => Promise<void>;
   onJoinWarehouse: (code: string) => Promise<void>;
-  onInviteRegenerated: (newCode: string) => void;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }> = ({
   user,
@@ -20,7 +19,6 @@ export const SyncView: React.FC<{
   onSwitchWarehouse,
   onCreateWarehouse,
   onJoinWarehouse,
-  onInviteRegenerated,
   onNotify,
 }) => {
   const [members, setMembers] = useState<UserProfile[]>([]);
@@ -31,15 +29,13 @@ export const SyncView: React.FC<{
 
   useEffect(() => {
     let active = true;
-    void loadWarehouseMembers(warehouse.memberUids).then((list) => {
+    void loadWarehouseMembers(warehouse.memberUids, user).then((list) => {
       if (active) setMembers(list);
     });
     return () => {
       active = false;
     };
-  }, [warehouse.id, warehouse.memberUids]);
-
-  const isOwner = warehouse.ownerId === user.userId;
+  }, [warehouse.id, warehouse.memberUids, user]);
 
   const copyCode = async () => {
     try {
@@ -49,20 +45,6 @@ export const SyncView: React.FC<{
       setTimeout(() => setCopied(false), 2000);
     } catch {
       onNotify('info', `Kode undangan: ${warehouse.inviteCode}`);
-    }
-  };
-
-  const handleRegen = async () => {
-    if (!isOwner) return;
-    setBusy(true);
-    try {
-      const code = await regenerateInviteCode(warehouse);
-      onInviteRegenerated(code);
-      onNotify('success', `Kode undangan baru dibuat: ${code}`);
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal memperbarui kode.');
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -101,17 +83,6 @@ export const SyncView: React.FC<{
             >
               {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
             </button>
-            {isOwner && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleRegen()}
-                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-                title="Buat ulang kode undangan"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
-            )}
           </div>
         </div>
       </div>

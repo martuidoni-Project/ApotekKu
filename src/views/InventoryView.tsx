@@ -38,6 +38,7 @@ export const InventoryView: React.FC<{
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Medicine | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(100);
 
   const manufacturers = useMemo(() => {
     const set = new Set<string>();
@@ -267,7 +268,7 @@ export const InventoryView: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filtered.map((med) => {
+                {filtered.slice(0, visibleCount).map((med) => {
                   const earliest = getEarliestBatch(med);
                   const edStatus = getExpiryStatus(earliest?.expiryDate);
                   const calc = calculateMedicinePricing(med);
@@ -417,6 +418,29 @@ export const InventoryView: React.FC<{
                 })}
               </tbody>
             </table>
+            {filtered.length > visibleCount && (
+              <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  Menampilkan {formatNumber(visibleCount)} dari {formatNumber(filtered.length)} obat
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 100)}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer"
+                  >
+                    Tampilkan +100
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(filtered.length)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium cursor-pointer"
+                  >
+                    Tampilkan Semua ({formatNumber(filtered.length)})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

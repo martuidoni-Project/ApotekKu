@@ -78,7 +78,7 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
 
   // PBF discount info
   const [pbfDiscountStatus, setPbfDiscountStatus] = useState<string>(
-    initial?.pbfDiscountStatus || 'NONE'
+    initial?.pbfDiscountStatus || 'UNRECORDED'
   );
   const [pbfDiscountPercent, setPbfDiscountPercent] = useState<string>(
     String(initial?.pbfDiscountPercent ?? 0)
@@ -197,23 +197,25 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
           location: location.trim() || undefined,
           notes: notes.trim() || undefined,
           unit,
-          stock: Math.max(0, Number(stock) || 0),
-          minStock: Math.max(0, Number(minStock) || 0),
-          buyPrice: Math.max(0, Number(buyPrice) || 0),
-          buyDiscountPercent: Math.max(0, Number(buyDiscountPercent) || 0),
+          stock: Math.max(0, Math.round(Number(stock) || 0)),
+          minStock: Math.max(0, Math.round(Number(minStock) || 0)),
+          buyPrice: Math.max(0, Math.round(Number(buyPrice) || 0)),
+          buyDiscountPercent: Math.min(95, Math.max(0, Number(buyDiscountPercent) || 0)),
           includeTax11,
-          marginPercent: Math.max(0, Number(marginPercent) || 0),
-          sellPrice: pricing.finalSellPrice,
+          marginPercent: Math.min(500, Math.max(0, Number(marginPercent) || 0)),
+          sellPrice: Math.round(pricing.finalSellPrice),
           hasCustomSellPrice,
-          unitsPerPack: Math.max(1, Math.floor(Number(unitsPerPack) || 1)),
+          unitsPerPack: Math.min(5000, Math.max(1, Math.floor(Number(unitsPerPack) || 1))),
           retailUnitName: retailUnitName.trim() || 'Strip',
-          retailSellPrice: pricing.finalRetailSellPrice,
+          retailSellPrice: Math.round(pricing.finalRetailSellPrice),
           hasCustomRetailPrice,
           pbfDiscountStatus,
-          pbfDiscountPercent: Number(pbfDiscountPercent) || 0,
+          pbfDiscountPercent: Math.min(95, Math.max(0, Number(pbfDiscountPercent) || 0)),
           pbfHnaPerUnit: Number(pbfHnaPerUnit) || pricing.effectiveCostPerPack,
           pbfDiscountSupplier: pbfDiscountSupplier.trim() || supplier.trim() || undefined,
-          batches: sortBatchesFEFO(batches),
+          batches: sortBatchesFEFO(
+            batches.map((b) => ({ ...b, quantity: Math.max(0, Math.round(Number(b.quantity) || 0)) }))
+          ).slice(0, 10),
         },
         initial?.id,
         initial?._stockKey
@@ -557,10 +559,9 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
                   onChange={(e) => setPbfDiscountStatus(e.target.value)}
                   className={inputCls}
                 >
-                  <option value="NONE">Tidak Ada</option>
-                  <option value="ACTIVE">Aktif</option>
-                  <option value="PENDING">Menunggu</option>
-                  <option value="EXPIRED">Berakhir</option>
+                  <option value="UNRECORDED">Belum Tercatat</option>
+                  <option value="DISCOUNTED">Ada Diskon</option>
+                  <option value="NO_DISCOUNT">Tanpa Diskon</option>
                 </select>
               </div>
               <div>
@@ -610,7 +611,7 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step={1}
                   value={stock}
                   onChange={(e) => setStock(e.target.value)}
                   className={`${inputCls} font-mono tabular-nums font-semibold`}
@@ -700,7 +701,7 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step={1}
                   value={newBatchQty}
                   onChange={(e) => setNewBatchQty(e.target.value)}
                   placeholder="0"
