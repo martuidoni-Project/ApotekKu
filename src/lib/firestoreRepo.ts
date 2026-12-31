@@ -237,24 +237,71 @@ export async function getOrCreateUserProfile(user: {
   }
 }
 
+export function isPermissionDeniedError(err: unknown): boolean {
+  if (!err) return false;
+  const code = (err as { code?: string })?.code;
+  if (code === 'permission-denied') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions');
+}
+
+function isMissingIndexError(err: unknown): boolean {
+  if (!err) return false;
+  const code = (err as { code?: string })?.code;
+  if (code === 'failed-precondition') return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('index') || msg.includes('failed-precondition');
+}
+
+export async function ensureWarehouseMembership(warehouse: Warehouse, uid: string): Promise<Warehouse> {
+  if (warehouse.memberUids.includes(uid)) return warehouse;
+  try {
+    await updateDoc(doc(db, 'warehouses', warehouse.id), {
+      memberUids: arrayUnion(uid),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...warehouse,
+      memberUids: [...warehouse.memberUids, uid],
+    };
+  } catch {
+    // Rules may disallow updating memberUids directly; leave as-is and let caller surface diagnostics
+    return warehouse;
+  }
+}
+
 export async function listUserWarehouses(uid: string): Promise<Warehouse[]> {
   const path = 'warehouses';
+  const mapDoc = (d: QueryDocumentSnapshot): Warehouse => {
+    const data = d.data() as Record<string, unknown>;
+    return {
+      id: d.id,
+      name: String(data.name ?? 'Gudang Apotek'),
+      ownerId: String(data.ownerId ?? ''),
+      inviteCode: String(data.inviteCode ?? ''),
+      memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
+      createdAt: data.createdAt,
+      updatedAt: data.updatedAt,
+    };
+  };
+
   try {
     const q = query(collection(db, 'warehouses'), where('memberUids', 'array-contains', uid), limit(20));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        id: d.id,
-        name: String(data.name ?? 'Gudang Apotek'),
-        ownerId: String(data.ownerId ?? ''),
-        inviteCode: String(data.inviteCode ?? ''),
-        memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      };
-    });
+    if (!snap.empty) return snap.docs.map(mapDoc);
   } catch (err) {
+    if (!isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  }
+
+  // Secondary lookup by ownerId in case Android warehouse docs omit memberUids
+  try {
+    const qOwner = query(collection(db, 'warehouses'), where('ownerId', '==', uid), limit(20));
+    const snapOwner = await getDocs(qOwner);
+    return snapOwner.docs.map(mapDoc);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) return [];
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -434,7 +481,7 @@ export function subscribeMedicines(
   warehouseId: string,
   onData: (items: Medicine[]) => void,
   onError: (err: Error) => void,
-  maxItems = 500
+  maxItems = 100
 ): Unsubscribe {
   const path = `warehouses/${warehouseId}/medicines`;
   const q = query(collection(db, path), limit(maxItems));
@@ -445,7 +492,6 @@ export function subscribeMedicines(
       onData(list);
     },
     (err) => {
-      console.error('Medicines snapshot error:', err);
       onError(err);
     }
   );
@@ -655,17 +701,23 @@ export async function fetchMovementsPage(
       hasMore: snap.docs.length === pageSize,
     };
   } catch (err) {
-    // Fallback if older Android docs lack createdAt index
-    try {
-      const qFallback = query(collection(db, path), limit(pageSize));
-      const snap = await getDocs(qFallback);
-      const sorted = snap.docs
-        .map(mapMovementDoc)
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      return { items: sorted, lastDoc: null, hasMore: false };
-    } catch {
-      handleFirestoreError(err, OperationType.LIST, path);
+    if (isPermissionDeniedError(err)) {
+      throw err;
     }
+    if (isMissingIndexError(err)) {
+      try {
+        const qFallback = query(collection(db, path), limit(pageSize));
+        const snap = await getDocs(qFallback);
+        const sorted = snap.docs
+          .map(mapMovementDoc)
+          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        return { items: sorted, lastDoc: null, hasMore: false };
+      } catch (fbErr) {
+        if (isPermissionDeniedError(fbErr)) throw fbErr;
+        handleFirestoreError(fbErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(err, OperationType.LIST, path);
   }
 }
 
@@ -685,7 +737,6 @@ export function subscribeRecentMovements(
       onData(items, lastDoc);
     },
     (err) => {
-      console.error('Movements snapshot error:', err);
       onError(err);
     }
   );
@@ -709,17 +760,24 @@ export async function fetchInvoicesPage(
       lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
       hasMore: snap.docs.length === pageSize,
     };
-  } catch {
-    try {
-      const snap = await getDocs(query(collection(db, path), limit(pageSize)));
-      return {
-        items: snap.docs.map(mapInvoiceDoc),
-        lastDoc: null,
-        hasMore: false,
-      };
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, path);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw err;
     }
+    if (isMissingIndexError(err)) {
+      try {
+        const snap = await getDocs(query(collection(db, path), limit(pageSize)));
+        return {
+          items: snap.docs.map(mapInvoiceDoc),
+          lastDoc: null,
+          hasMore: false,
+        };
+      } catch (fbErr) {
+        if (isPermissionDeniedError(fbErr)) throw fbErr;
+        handleFirestoreError(fbErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(err, OperationType.LIST, path);
   }
 }
 

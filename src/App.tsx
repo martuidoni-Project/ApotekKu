@@ -11,10 +11,12 @@ import {
 import {
   createWarehouse,
   deleteInvoice,
+  ensureWarehouseMembership,
   fetchInvoicesPage,
   fetchMovementsPage,
   getOrCreateUserProfile,
   getWarehouseById,
+  isPermissionDeniedError,
   joinWarehouseByCode,
   listUserWarehouses,
   quickAdjustStock,
@@ -93,6 +95,8 @@ function ApotekKuApp() {
   const [prefillScan, setPrefillScan] = useState<PackagingScanResult | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [blockedCollections, setBlockedCollections] = useState<string[]>([]);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const notify = useCallback((kind: ToastKind, text: string) => {
     const id = makeId('t');
@@ -148,6 +152,9 @@ function ApotekKuApp() {
           chosen = list[0];
           await setActiveWarehouse(fbUser.uid, chosen.id);
         }
+        if (chosen) {
+          chosen = await ensureWarehouseMembership(chosen, fbUser.uid);
+        }
         setActiveWarehouseState(chosen);
       } catch (err) {
         notify('error', parseFirestoreErrorMessage(err));
@@ -159,25 +166,39 @@ function ApotekKuApp() {
     return unsub;
   }, [notify]);
 
-  // Subscribe to active warehouse medicines (live sync, bounded at 500)
+  const markCollectionBlocked = useCallback((name: string) => {
+    setBlockedCollections((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  }, []);
+
+  const clearCollectionBlocked = useCallback((name: string) => {
+    setBlockedCollections((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : prev));
+  }, []);
+
+  // Subscribe to active warehouse medicines (live sync, bounded at 100 for rule limits & quota efficiency)
   const warehouseId = activeWarehouse?.id || null;
   useEffect(() => {
     if (!authReady || !userProfile || !warehouseId) return;
     setLoadingMedicines(true);
+    setBlockedCollections([]);
     const unsub = subscribeMedicines(
       warehouseId,
       (items) => {
+        clearCollectionBlocked('medicines');
         setMedicines(items);
         setLoadingMedicines(false);
       },
       (err) => {
         setLoadingMedicines(false);
+        if (isPermissionDeniedError(err)) {
+          markCollectionBlocked('medicines');
+          return;
+        }
         notify('error', parseFirestoreErrorMessage(err));
       },
-      500
+      100
     );
     return unsub;
-  }, [authReady, userProfile, warehouseId, notify]);
+  }, [authReady, userProfile, warehouseId, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
 
   // Subscribe to recent stock movements (limited to 30 to conserve Firestore reads)
   useEffect(() => {
@@ -186,39 +207,58 @@ function ApotekKuApp() {
       warehouseId,
       MOVEMENT_PAGE_SIZE,
       (items, lastDoc) => {
+        clearCollectionBlocked('stock_movements');
         setMovements(items);
         setMovementCursor(lastDoc);
         setHasMoreMovements(items.length === MOVEMENT_PAGE_SIZE);
       },
-      () => {
-        // Fallback one-time fetch if index missing
-        void fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE).then((res) => {
-          setMovements(res.items);
-          setMovementCursor(res.lastDoc);
-          setHasMoreMovements(res.hasMore);
-        }).catch((e) => notify('error', parseFirestoreErrorMessage(e)));
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          markCollectionBlocked('stock_movements');
+          return;
+        }
+        // Fallback one-time fetch only if composite index is missing
+        void fetchMovementsPage(warehouseId, MOVEMENT_PAGE_SIZE)
+          .then((res) => {
+            clearCollectionBlocked('stock_movements');
+            setMovements(res.items);
+            setMovementCursor(res.lastDoc);
+            setHasMoreMovements(res.hasMore);
+          })
+          .catch((e) => {
+            if (isPermissionDeniedError(e)) {
+              markCollectionBlocked('stock_movements');
+            } else {
+              notify('error', parseFirestoreErrorMessage(e));
+            }
+          });
       }
     );
     return unsub;
-  }, [authReady, userProfile, warehouseId, movementsReloadTick, notify]);
+  }, [authReady, userProfile, warehouseId, movementsReloadTick, reloadNonce, markCollectionBlocked, clearCollectionBlocked, notify]);
 
   // Initial paginated invoices load (one-time getDocs to save read quota)
   const refreshInvoices = useCallback(async () => {
     if (!warehouseId) return;
     try {
       const res = await fetchInvoicesPage(warehouseId, INVOICE_PAGE_SIZE);
+      clearCollectionBlocked('invoices');
       setInvoices(res.items);
       setInvoiceCursor(res.lastDoc);
       setHasMoreInvoices(res.hasMore);
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        markCollectionBlocked('invoices');
+        return;
+      }
       notify('error', parseFirestoreErrorMessage(err));
     }
-  }, [warehouseId, notify]);
+  }, [warehouseId, markCollectionBlocked, clearCollectionBlocked, notify]);
 
   useEffect(() => {
     if (!authReady || !userProfile || !warehouseId) return;
     void refreshInvoices();
-  }, [authReady, userProfile, warehouseId, refreshInvoices]);
+  }, [authReady, userProfile, warehouseId, reloadNonce, refreshInvoices]);
 
   const loadMoreMovements = async () => {
     if (!warehouseId || !movementCursor) return;
@@ -278,9 +318,10 @@ function ApotekKuApp() {
     if (!userProfile) return;
     try {
       await setActiveWarehouse(userProfile.userId, wh.id);
-      setActiveWarehouseState(wh);
-      setUserProfile({ ...userProfile, activeWarehouseId: wh.id });
-      notify('success', `Gudang aktif: ${wh.name}`);
+      const ensured = await ensureWarehouseMembership(wh, userProfile.userId);
+      setActiveWarehouseState(ensured);
+      setUserProfile({ ...userProfile, activeWarehouseId: ensured.id });
+      notify('success', `Gudang aktif: ${ensured.name}`);
     } catch (err) {
       notify('error', parseFirestoreErrorMessage(err));
     }
@@ -661,6 +702,52 @@ function ApotekKuApp() {
         edAlertCount={edAlertCount}
         lowStockCount={lowStockCount}
       >
+        {blockedCollections.length > 0 && (
+          <div className="mb-5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3.5 text-sm text-amber-900 dark:text-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Akses data gudang dibatasi oleh aturan keamanan Firestore
+              </p>
+              <p className="text-xs text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                Koleksi yang ditolak: <span className="font-mono">{blockedCollections.join(', ')}</span> pada gudang{' '}
+                <span className="font-mono">{activeWarehouse.id}</span> (UID Anda:{' '}
+                <span className="font-mono">{userProfile.userId}</span>{' '}
+                &middot;{' '}
+                {activeWarehouse.memberUids.includes(userProfile.userId)
+                  ? 'terdaftar di memberUids'
+                  : 'belum terdaftar di memberUids'}
+                ). Sesuai permintaan, aturan keamanan Firestore tidak diubah otomatis. Pastikan aturan subkoleksi di proyek Firebase mengizinkan anggota/pemilik gudang ini, atau pilih/buat gudang lain.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await auth.currentUser?.getIdToken(true);
+                    const updated = await ensureWarehouseMembership(activeWarehouse, userProfile.userId);
+                    setActiveWarehouseState(updated);
+                    setBlockedCollections([]);
+                    setReloadNonce((n) => n + 1);
+                  } catch (err) {
+                    notify('error', parseFirestoreErrorMessage(err));
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('sync')}
+                className="px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Kelola Gudang
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeView === 'dashboard' && (
           <DashboardView
             medicines={medicines}
