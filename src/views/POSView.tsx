@@ -13,6 +13,7 @@ import {
   Info,
   Copy,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import {
   calculateMedicinePricing,
@@ -153,6 +154,9 @@ export const POSView: React.FC<{
   onDeleteReceipts: (
     targets: PosReceipt[]
   ) => Promise<{ deletedCount: number; permissionDenied: boolean }>;
+  onCancelOrder: (
+    receipt: PosReceipt
+  ) => Promise<{ restoredItems: number; restoredPacks: number }>;
   onSyncFromServer: () => Promise<number>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }> = ({
@@ -163,6 +167,7 @@ export const POSView: React.FC<{
   retailSoldMap,
   onCheckout,
   onDeleteReceipts,
+  onCancelOrder,
   onSyncFromServer,
   onNotify,
 }) => {
@@ -176,6 +181,8 @@ export const POSView: React.FC<{
     targets: PosReceipt[];
   } | null>(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
+  const [cancelConfirm, setCancelConfirm] = useState<PosReceipt | null>(null);
+  const [cancelingOrder, setCancelingOrder] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('Umum');
@@ -204,6 +211,7 @@ export const POSView: React.FC<{
   const [inspectedMed, setInspectedMed] = useState<Medicine | null>(null);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const payHandlerRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     setReceipts(loadReceipts(warehouseId));
@@ -217,6 +225,30 @@ export const POSView: React.FC<{
     if (tab === 'cashier') {
       searchRef.current?.focus();
     }
+  }, [tab]);
+
+  // Global POS shortcuts: F2 focus search/barcode, F9 process payment
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (tab !== 'cashier') {
+          setTab('cashier');
+          setTimeout(() => {
+            searchRef.current?.focus();
+            searchRef.current?.select();
+          }, 50);
+        } else {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        }
+      } else if (e.key === 'F9' && tab === 'cashier') {
+        e.preventDefault();
+        payHandlerRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [tab]);
 
   const categories = useMemo(() => {
@@ -439,6 +471,8 @@ export const POSView: React.FC<{
           name: c.name,
           unitLabel: c.unitLabel,
           isRetail: c.isRetail,
+          unitsPerPack: c.unitsPerPack,
+          batchNumber: c.batchNumber,
           quantity: c.quantity,
           unitPrice: c.unitPrice,
           subtotal: c.unitPrice * c.quantity,
@@ -475,6 +509,12 @@ export const POSView: React.FC<{
       }
     } finally {
       setProcessing(false);
+    }
+  };
+
+  payHandlerRef.current = () => {
+    if (canCheckout) {
+      void handlePay();
     }
   };
 
@@ -585,6 +625,45 @@ export const POSView: React.FC<{
     }
   };
 
+  const handleConfirmCancelOrder = async () => {
+    if (!cancelConfirm || cancelingOrder) return;
+    setCancelingOrder(true);
+    try {
+      const target = cancelConfirm;
+      const { restoredItems, restoredPacks } = await onCancelOrder(target);
+
+      const next = receipts.filter((r) => r.id !== target.id);
+      setReceipts(next);
+      saveReceipts(warehouseId, next);
+
+      if (printReceipt && printReceipt.id === target.id) {
+        setPrintReceipt(null);
+      }
+
+      if (
+        historyDateFilter !== 'ALL' &&
+        !next.some((r) => toLocalDateKey(r.createdAt) === historyDateFilter)
+      ) {
+        setHistoryDateFilter('ALL');
+      }
+
+      onNotify(
+        'success',
+        restoredPacks > 0
+          ? `Pesanan ${target.receiptNumber} dibatalkan. Stok (${restoredItems} item / +${formatNumber(restoredPacks)} kemasan) telah dikembalikan.`
+          : `Pesanan ${target.receiptNumber} dibatalkan. Stok eceran (${restoredItems} item) telah dikembalikan.`
+      );
+      setCancelConfirm(null);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal membatalkan pesanan.'
+      );
+    } finally {
+      setCancelingOrder(false);
+    }
+  };
+
   const handleUpdatePrinterSettings = (next: PrinterSettings) => {
     setPrinterSettings(next);
     savePrinterSettings(warehouseId, next);
@@ -640,14 +719,14 @@ export const POSView: React.FC<{
   return (
     <div className="space-y-4">
       {/* Header + Mode Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Point of Sale Desktop &middot; Daftar Barang dari APK ({formatNumber(medicines.length)} item)
-          </p>
-          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Kasir Apotek
           </h2>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums">
+            {formatNumber(medicines.length)} Item
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -741,14 +820,15 @@ export const POSView: React.FC<{
         </div>
       </div>
 
-      {/* CASHIER TAB (Always 2-column side-by-side POS on phone, tablet, & desktop) */}
+      {/* CASHIER TAB — Referensi 3: Dark Slate Shift Malam */}
       {tab === 'cashier' && (
-        <div className="grid grid-cols-12 gap-2 sm:gap-3.5 lg:gap-5 items-start">
-          {/* Left: Product search + catalog (with live warehouse stock) */}
-          <div className="col-span-6 sm:col-span-7 space-y-2 sm:space-y-3 min-w-0">
-            <div className="flex flex-col md:flex-row gap-2 sm:gap-2.5">
+        <div className="grid grid-cols-12 gap-2.5 sm:gap-4 lg:gap-5 items-start">
+          {/* Left: Sleek search bar + touch chips + spacious 2-column touch cards */}
+          <div className="col-span-6 sm:col-span-7 lg:col-span-7 xl:col-span-8 space-y-3 min-w-0">
+            {/* Search & Stock Filter Row */}
+            <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1 min-w-0">
-                <Barcode className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Barcode className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={searchRef}
                   type="text"
@@ -758,40 +838,30 @@ export const POSView: React.FC<{
                     setVisibleCount(60);
                   }}
                   onKeyDown={handleBarcodeEnter}
-                  placeholder="Scan / cari obat..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 sm:pl-11 pr-8 sm:pr-10 py-2 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                  placeholder="Scan barcode atau cari obat..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700/90 bg-white dark:bg-[#1E293B] pl-10 sm:pl-11 pr-14 py-2.5 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500"
                 />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      setVisibleCount(60);
-                      searchRef.current?.focus();
-                    }}
-                    aria-label="Hapus pencarian obat"
-                    title="Hapus pencarian"
-                    className="absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                )}
+                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch('');
+                        setVisibleCount(60);
+                        searchRef.current?.focus();
+                      }}
+                      aria-label="Hapus pencarian obat"
+                      title="Hapus pencarian"
+                      className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-600 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+                    F2
+                  </kbd>
+                </div>
               </div>
-              <select
-                value={categoryFilter}
-                onChange={(e) => {
-                  setCategoryFilter(e.target.value);
-                  setVisibleCount(60);
-                }}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[165px]"
-              >
-                <option value="ALL">Semua Kategori</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
               <select
                 value={stockFilter}
                 onChange={(e) => {
@@ -799,7 +869,7 @@ export const POSView: React.FC<{
                   setVisibleCount(60);
                 }}
                 aria-label="Filter status stok"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[125px]"
+                className="rounded-xl border border-slate-300 dark:border-slate-700/90 bg-white dark:bg-[#1E293B] px-3 py-2.5 sm:py-3 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 sm:max-w-[140px] cursor-pointer"
               >
                 <option value="ALL">Semua Stok</option>
                 <option value="AVAILABLE">Ada Stok</option>
@@ -807,7 +877,32 @@ export const POSView: React.FC<{
               </select>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5 max-h-[calc(100vh-215px)] sm:max-h-[calc(100vh-250px)] overflow-y-auto pr-0.5 sm:pr-1">
+            {/* Rounded Touch-Friendly Category Filter Chips */}
+            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 scrollbar-thin">
+              {['ALL', ...categories].map((cat) => {
+                const active = categoryFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter(cat);
+                      setVisibleCount(60);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-600 dark:bg-emerald-500/20 border-emerald-600 dark:border-emerald-400 text-white dark:text-emerald-300'
+                        : 'bg-white dark:bg-[#1E293B] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400 dark:hover:border-emerald-500/60'
+                    }`}
+                  >
+                    {cat === 'ALL' ? 'Semua' : cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Spacious 2-Column Touch-Friendly Medicine Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5 max-h-[calc(100vh-250px)] sm:max-h-[calc(100vh-275px)] overflow-y-auto pr-0.5 sm:pr-1">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = getCashierPricing(med, roundingStep);
                 const {
@@ -822,86 +917,101 @@ export const POSView: React.FC<{
 
                 const inCartBase = cartUsedRetailMap[med.id] || 0;
                 const projectedAfterCart = Math.max(0, totalRetailStock - inCartBase);
-                const projectedPacks = canRetail ? Math.floor(projectedAfterCart / packSize) : projectedAfterCart;
+                const projectedPacks = canRetail
+                  ? Math.floor(projectedAfterCart / packSize)
+                  : projectedAfterCart;
                 const projectedLoose = canRetail ? projectedAfterCart % packSize : 0;
 
-                const canAddPack = !isOutOfStock && projectedAfterCart >= (canRetail ? packSize : 1);
+                const canAddPack =
+                  !isOutOfStock && projectedAfterCart >= (canRetail ? packSize : 1);
                 const canAddRetail = canRetail && !isOutOfStock && projectedAfterCart >= 1;
 
-                const formatQtyDetail = (packs: number, loose: number, totalUnits: number) => {
+                const formatQtyShort = (packs: number, loose: number, totalUnits: number) => {
                   if (!canRetail) return `${formatNumber(packs)} ${med.unit}`;
-                  if (totalUnits <= 0) return `0 ${med.unit} (0 ${retailLabel})`;
+                  if (totalUnits <= 0) return `0 ${med.unit}`;
                   if (packs === 0) return `${formatNumber(loose)} ${retailLabel}`;
-                  if (loose === 0) return `${formatNumber(packs)} ${med.unit} (${formatNumber(totalUnits)} ${retailLabel})`;
-                  return `${formatNumber(packs)} ${med.unit} + ${formatNumber(loose)} ${retailLabel} (${formatNumber(totalUnits)} ${retailLabel})`;
+                  if (loose === 0)
+                    return `${formatNumber(packs)} ${med.unit} (${formatNumber(totalUnits)} ${retailLabel})`;
+                  return `${formatNumber(packs)} ${med.unit} + ${formatNumber(loose)} ${retailLabel}`;
                 };
 
                 return (
                   <div
                     key={med.id}
-                    className={`bg-white dark:bg-slate-900 border rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between gap-2 sm:gap-2.5 transition-colors min-w-0 ${
+                    className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-3 transition-colors min-w-0 ${
                       isOutOfStock
-                        ? 'border-rose-200 dark:border-rose-900/60 opacity-85'
-                        : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
+                        ? 'bg-white/70 dark:bg-[#1E293B]/60 border-rose-200 dark:border-rose-500/35 opacity-80'
+                        : 'bg-white dark:bg-[#1E293B] border-slate-200 dark:border-slate-700/80 hover:border-emerald-400 dark:hover:border-emerald-500/70'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-start justify-between gap-1.5">
-                        <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words">
-                          {med.name}
-                        </p>
+                    <div className="min-w-0 space-y-2">
+                      {/* Title + Info Button */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-slate-50 leading-snug line-clamp-2 break-words">
+                            {med.name}
+                          </p>
+                          {(med.category || med.location) && (
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {[med.category, med.location ? `Rak ${med.location}` : '']
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => setInspectedMed(med)}
                           title="Lihat detail rumus & data harga dari Firebase"
                           aria-label={`Detail harga ${med.name}`}
-                          className="p-0.5 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 shrink-0 cursor-pointer"
+                          className="p-1 rounded-lg text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-700/60 shrink-0 cursor-pointer"
                         >
-                          <Info className="w-3.5 h-3.5" />
+                          <Info className="w-4 h-4" />
                         </button>
                       </div>
-                      {(med.category || med.manufacturer || med.location) && (
-                        <p className="mt-0.5 text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {[med.category, med.manufacturer, med.location ? `Rak ${med.location}` : '']
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
-                      {canRetail && (
-                        <p className="mt-1 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400">
-                          Isi: 1 {med.unit} = <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{formatNumber(packSize)} {retailLabel}</span>
-                        </p>
-                      )}
-                      {isOutOfStock ? (
-                        <p className="mt-0.5 sm:mt-1 text-[10px] sm:text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400 break-words">
-                          Stok kosong ({formatQtyDetail(0, 0, 0)})
-                        </p>
-                      ) : (
-                        <div className="mt-0.5 sm:mt-1 space-y-0.5">
-                          <p className="text-[10px] sm:text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 break-words">
-                            {looseLeft > 0 ? 'Tersisa: ' : 'Stok: '}
+
+                      {/* Stock Pill Indicators */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isOutOfStock ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                            Stok kosong
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono font-semibold tabular-nums ${
+                              fullPacksLeft === 0 && canRetail
+                                ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/35 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                            }`}
+                          >
                             <span
-                              className={`font-semibold ${
-                                fullPacksLeft === 0 && canRetail
-                                  ? 'text-amber-700 dark:text-amber-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                fullPacksLeft === 0 && canRetail ? 'bg-amber-400' : 'bg-emerald-400'
                               }`}
-                            >
-                              {formatQtyDetail(fullPacksLeft, looseLeft, totalRetailStock)}
-                            </span>
-                          </p>
-                          {inCartBase > 0 && (
-                            <p className="text-[10px] sm:text-[11px] font-mono tabular-nums text-amber-700 dark:text-amber-400 break-words">
-                              Sisa setelah keranjang:{' '}
-                              <span className="font-semibold">
-                                {formatQtyDetail(projectedPacks, projectedLoose, projectedAfterCart)}
-                              </span>
-                            </p>
-                          )}
-                        </div>
+                            />
+                            {formatQtyShort(fullPacksLeft, looseLeft, totalRetailStock)}
+                          </span>
+                        )}
+                        {canRetail && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                            1 {med.unit} = {formatNumber(packSize)} {retailLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {inCartBase > 0 && (
+                        <p className="text-[11px] font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                          Sisa setelah keranjang:{' '}
+                          <span className="font-semibold">
+                            {formatQtyShort(projectedPacks, projectedLoose, projectedAfterCart)}
+                          </span>
+                        </p>
                       )}
                     </div>
-                    <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
+
+                    {/* Prominent Outlined Mint-Emerald Touch Price Buttons */}
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <button
                         type="button"
                         disabled={!canAddPack}
@@ -913,14 +1023,14 @@ export const POSView: React.FC<{
                             ? `Sisa stok tidak cukup untuk 1 ${med.unit}`
                             : `Tambah 1 ${med.unit}`
                         }
-                        className={`flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg border text-left transition-colors ${
+                        className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border-1.5 text-center transition-colors ${
                           canAddPack
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border-emerald-200 dark:border-emerald-800 cursor-pointer'
-                            : 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-55 cursor-not-allowed'
+                            ? 'bg-emerald-50/80 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/22 border-emerald-600/50 dark:border-emerald-400/70 cursor-pointer'
+                            : 'bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 opacity-50 cursor-not-allowed'
                         }`}
                       >
                         <span
-                          className={`block text-[9px] sm:text-[10px] font-medium truncate ${
+                          className={`block text-[10px] sm:text-[11px] font-semibold truncate ${
                             canAddPack
                               ? 'text-emerald-800 dark:text-emerald-300'
                               : 'text-slate-500 dark:text-slate-400'
@@ -929,15 +1039,16 @@ export const POSView: React.FC<{
                           {med.unit}
                         </span>
                         <span
-                          className={`block font-mono text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                          className={`block font-mono text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap ${
                             canAddPack
-                              ? 'text-emerald-900 dark:text-emerald-200'
+                              ? 'text-emerald-950 dark:text-emerald-100'
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {formatIDR(calc.packPrice)}
                         </span>
                       </button>
+
                       {canRetail && (
                         <button
                           type="button"
@@ -950,17 +1061,23 @@ export const POSView: React.FC<{
                               ? `Stok ${retailLabel} sudah habis`
                               : `Tambah 1 ${retailLabel}`
                           }
-                          className={`flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg border text-left transition-colors ${
+                          className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border-1.5 text-center transition-colors ${
                             canAddRetail
-                              ? 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 cursor-pointer'
-                              : 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-55 cursor-not-allowed'
+                              ? 'bg-slate-50 dark:bg-slate-900/50 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 border-slate-300 dark:border-emerald-500/45 cursor-pointer'
+                              : 'bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 opacity-50 cursor-not-allowed'
                           }`}
                         >
-                          <span className="block text-[9px] sm:text-[10px] font-medium text-slate-600 dark:text-slate-400 truncate">
-                            Ecer {med.retailUnitName}
+                          <span
+                            className={`block text-[10px] sm:text-[11px] font-semibold truncate ${
+                              canAddRetail
+                                ? 'text-slate-600 dark:text-emerald-300/90'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {retailLabel}
                           </span>
                           <span
-                            className={`block font-mono text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                            className={`block font-mono text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap ${
                               canAddRetail
                                 ? 'text-slate-900 dark:text-slate-100'
                                 : 'text-slate-500 dark:text-slate-400'
@@ -974,93 +1091,103 @@ export const POSView: React.FC<{
                   </div>
                 );
               })}
+
               {filteredMedicines.length > visibleCount && (
-                <div className="md:col-span-2 flex items-center justify-center gap-2 py-2">
+                <div className="md:col-span-2 flex items-center justify-center py-2">
                   <button
                     type="button"
                     onClick={() => setVisibleCount((c) => c + 60)}
-                    className="px-3 sm:px-4 py-2 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-semibold cursor-pointer text-center"
+                    className="px-4 py-2 rounded-xl border border-emerald-600 dark:border-emerald-400/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 text-xs font-semibold cursor-pointer"
                   >
-                    +60 ({formatNumber(filteredMedicines.length - visibleCount)} lagi)
+                    Tampilkan +60 ({formatNumber(filteredMedicines.length - visibleCount)} lagi)
                   </button>
                 </div>
               )}
+
               {filteredMedicines.length === 0 && (
-                <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center text-xs sm:text-sm text-slate-500">
+                <div className="md:col-span-2 bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                   Barang tidak ditemukan di daftar jual.
                 </div>
               )}
             </div>
           </div>
 
-          {/* Right: Cart & Payment (pinned on right across phone, tablet, & desktop) */}
-          <div className="col-span-6 sm:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-4 lg:p-5 space-y-2.5 sm:space-y-4 sticky top-[4rem] sm:top-20 max-h-[calc(100vh-4.75rem)] sm:max-h-[calc(100vh-6rem)] overflow-y-auto min-w-0">
-            <div className="flex items-center justify-between gap-1 border-b border-slate-100 dark:border-slate-800 pb-2 sm:pb-3">
-              <h3 className="font-display text-xs sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-                Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)})
-              </h3>
+          {/* Right: Cohesive Elevated Dark Checkout Panel (pinned right on phone, tablet, & desktop) */}
+          <div className="col-span-6 sm:col-span-5 lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3 sm:p-4 lg:p-5 space-y-3 sticky top-[4rem] sm:top-20 max-h-[calc(100vh-4.75rem)] sm:max-h-[calc(100vh-6rem)] overflow-y-auto min-w-0">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-700/80">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShoppingCart className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <h3 className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-50 truncate">
+                  Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)})
+                </h3>
+              </div>
               {cart.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCart([])}
-                  className="text-[10px] sm:text-xs text-slate-500 hover:text-rose-600 shrink-0 cursor-pointer"
+                  onClick={() => {
+                    setCart([]);
+                    onNotify('info', 'Pesanan dibatalkan. Stok barang tidak berkurang.');
+                  }}
+                  title="Batalkan pesanan & kosongkan keranjang (stok tidak berkurang)"
+                  className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-amber-700 dark:text-amber-300 hover:text-rose-600 dark:hover:text-rose-400 shrink-0 cursor-pointer"
                 >
-                  Hapus
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Batal</span>
                 </button>
               )}
             </div>
 
             {cart.length === 0 ? (
-              <div className="py-5 sm:py-10 text-center text-[11px] sm:text-sm text-slate-400 leading-snug">
-                Pilih obat di sebelah kiri untuk mulai transaksi.
+              <div className="py-7 sm:py-10 text-center text-[11px] sm:text-xs text-slate-400 leading-snug">
+                Ketuk harga kemasan atau eceran di kiri untuk menambah barang.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-48 sm:max-h-60 overflow-y-auto pr-0.5 sm:pr-1">
+              <div className="divide-y divide-slate-100 dark:divide-slate-700/70 max-h-48 sm:max-h-60 overflow-y-auto pr-0.5">
                 {cart.map((item) => (
                   <div
                     key={item.key}
-                    className="py-2 sm:py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs"
+                    className="py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2 text-[11px] sm:text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 lg:truncate">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 xl:truncate">
                         {item.name}
                       </p>
-                      <p className="font-mono text-[10px] sm:text-[11px] text-slate-500 tabular-nums">
+                      <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                         {formatIDR(item.unitPrice)} / {item.unitLabel}
                       </p>
                     </div>
-                    <div className="flex items-center justify-between lg:justify-end gap-1.5 shrink-0">
-                      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                    <div className="flex items-center justify-between xl:justify-end gap-2 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, item.quantity - 1)}
-                          className="w-5.5 h-5.5 sm:w-6 sm:h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
                         >
-                          <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                          <Minus className="w-3.5 h-3.5" />
                         </button>
                         <input
                           type="number"
                           min={1}
                           value={item.quantity}
                           onChange={(e) => updateCartQty(item.key, Number(e.target.value) || 1)}
-                          className="w-8 sm:w-10 text-center font-mono font-semibold tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-transparent py-0.5 text-[11px] sm:text-xs"
+                          className="w-9 text-center font-mono font-bold tabular-nums rounded-lg border border-slate-200 dark:border-slate-600 bg-transparent py-1 text-xs"
                         />
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, item.quantity + 1)}
-                          className="w-5.5 h-5.5 sm:w-6 sm:h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
                         >
-                          <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                          <Plus className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, 0)}
-                          className="ml-0.5 sm:ml-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          className="ml-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <p className="lg:w-20 text-right font-mono font-bold tabular-nums shrink-0 whitespace-nowrap">
+                      <p className="xl:w-20 text-right font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0 whitespace-nowrap">
                         {formatIDR(item.unitPrice * item.quantity)}
                       </p>
                     </div>
@@ -1069,120 +1196,134 @@ export const POSView: React.FC<{
               </div>
             )}
 
-            {/* Payment controls */}
-            <div className="space-y-2 sm:space-y-3 pt-2.5 sm:pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-2">
-                <div>
-                  <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
-                    Pelanggan
-                  </label>
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
-                    Diskon (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={discountInput}
-                    onChange={(e) => setDiscountInput(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-
+            {/* Pelanggan & Diskon */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-slate-200 dark:border-slate-700/80 text-[11px] sm:text-xs">
               <div>
-                <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
-                  Metode Bayar
+                <label className="block text-slate-500 dark:text-slate-400 mb-1 text-[10px] font-medium">
+                  Pelanggan
                 </label>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-                  {(['TUNAI', 'QRIS', 'TRANSFER', 'DEBIT'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setPaymentMethod(m)}
-                      className={`py-1 sm:py-1.5 px-1 rounded-md text-[10px] sm:text-[11px] font-semibold cursor-pointer truncate ${
-                        paymentMethod === m
-                          ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                />
               </div>
-
-              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 p-2 sm:p-3 space-y-1 sm:space-y-1.5 font-mono tabular-nums">
-                <div className="flex justify-between gap-1 text-slate-600 dark:text-slate-400">
-                  <span>Subtotal</span>
-                  <span className="whitespace-nowrap">{formatIDR(subtotal)}</span>
-                </div>
-                {discount > 0 && (
-                  <div className="flex justify-between gap-1 text-amber-700 dark:text-amber-400">
-                    <span>Diskon</span>
-                    <span className="whitespace-nowrap">-{formatIDR(discount)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-1 text-xs sm:text-base font-bold text-slate-900 dark:text-slate-100 pt-1 border-t border-slate-200 dark:border-slate-700">
-                  <span>Total</span>
-                  <span className="text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                    {formatIDR(total)}
-                  </span>
-                </div>
+              <div>
+                <label className="block text-slate-500 dark:text-slate-400 mb-1 text-[10px] font-medium">
+                  Diskon (Rp)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                />
               </div>
+            </div>
 
-              {paymentMethod === 'TUNAI' && (
-                <div className="space-y-1.5 sm:space-y-2">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-1 md:gap-2">
-                    <label className="text-slate-600 dark:text-slate-400 font-medium text-[10px] sm:text-xs">
-                      Uang Diterima
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={cashInput}
-                      onChange={(e) => setCashInput(e.target.value)}
-                      placeholder={String(total)}
-                      className="w-full md:w-32 lg:w-36 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-3 py-1 sm:py-1.5 text-xs sm:text-sm"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1 sm:gap-1.5">
-                    {[total, 20000, 50000, 100000].map((amt, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => setCashInput(String(amt))}
-                        className="px-1.5 sm:px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[10px] sm:text-[11px] tabular-nums cursor-pointer"
-                      >
-                        {i === 0 ? 'Pas' : formatIDR(amt)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex justify-between gap-1 text-xs sm:text-sm font-mono font-bold pt-0.5 sm:pt-1">
-                    <span className="text-slate-600 dark:text-slate-400">Kembalian</span>
-                    <span className="text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                      {formatIDR(changeAmount)}
-                    </span>
-                  </div>
+            {/* Summary + Prominent Mint-Green Total Bar */}
+            <div className="space-y-1.5 text-xs font-mono tabular-nums">
+              <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                <span className="font-sans">Subtotal</span>
+                <span>{formatIDR(subtotal)}</span>
+              </div>
+              {discount > 0 && (
+                <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                  <span className="font-sans">Diskon</span>
+                  <span>-{formatIDR(discount)}</span>
                 </div>
               )}
+              <div className="rounded-xl bg-emerald-100/80 dark:bg-emerald-400/20 border border-emerald-300 dark:border-emerald-400/45 px-3.5 py-3 flex items-center justify-between gap-2">
+                <span className="font-sans text-sm font-bold text-emerald-950 dark:text-emerald-100">
+                  Total
+                </span>
+                <span className="text-lg sm:text-xl font-extrabold text-emerald-900 dark:text-emerald-200 whitespace-nowrap">
+                  {formatIDR(total)}
+                </span>
+              </div>
+            </div>
+
+            {/* Payment Method Selector */}
+            <div className="space-y-2.5 text-[11px] sm:text-xs">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
+                {(['TUNAI', 'QRIS', 'DEBIT', 'TRANSFER'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentMethod(m)}
+                    className={`py-2 px-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer truncate ${
+                      paymentMethod === m
+                        ? 'bg-emerald-600/15 dark:bg-emerald-400/20 border-emerald-600 dark:border-emerald-400 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-slate-50 dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-500'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+
+              {paymentMethod === 'TUNAI' && (() => {
+                const candidates = [
+                  total,
+                  total > 0 ? Math.ceil(total / 5000) * 5000 : 5000,
+                  total > 0 ? Math.ceil(total / 10000) * 10000 : 10000,
+                  total > 0 ? Math.ceil(total / 50000) * 50000 : 50000,
+                  50000,
+                  100000,
+                ].filter((v, i, arr) => v >= total && arr.indexOf(v) === i).slice(0, 4);
+
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <label className="text-slate-600 dark:text-slate-300 font-medium text-[10px] sm:text-xs">
+                        Uang Diterima
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={cashInput}
+                        onChange={(e) => setCashInput(e.target.value)}
+                        placeholder={String(total)}
+                        className="w-full sm:w-32 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {candidates.map((amt, i) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setCashInput(String(amt))}
+                          className={`px-2.5 py-1 rounded-full border font-mono text-[10px] sm:text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                            i === 0
+                              ? 'border-emerald-300 dark:border-emerald-500/50 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
+                              : 'border-slate-200 dark:border-slate-600 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
+                          }`}
+                        >
+                          {i === 0 ? 'Uang Pas' : formatIDR(amt)}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex justify-between gap-1 text-xs sm:text-sm font-mono font-bold pt-0.5">
+                      <span className="font-sans text-slate-600 dark:text-slate-400">Kembalian</span>
+                      <span className="text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                        {formatIDR(changeAmount)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <button
                 type="button"
                 disabled={!canCheckout}
                 onClick={() => void handlePay()}
-                className="w-full flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 sm:py-3 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-bold leading-tight transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-45 text-white dark:text-slate-950 text-xs sm:text-sm font-extrabold leading-tight transition-colors cursor-pointer"
               >
-                <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <CheckCircle2 className="w-4.5 h-4.5 shrink-0" />
                 <span className="truncate">
-                  {processing ? 'Memproses...' : `Bayar (${formatIDR(total)})`}
+                  {processing ? 'Memproses...' : 'Bayar & Cetak Struk (F9)'}
                 </span>
               </button>
             </div>
@@ -1337,6 +1478,15 @@ export const POSView: React.FC<{
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => setCancelConfirm(r)}
+                                  className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold hover:underline cursor-pointer"
+                                  title="Batalkan pesanan & kembalikan stok obat ke Firebase"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Batal Pesanan</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() =>
                                     setDeleteConfirm({
                                       label: `transaksi ${r.receiptNumber}`,
@@ -1344,7 +1494,7 @@ export const POSView: React.FC<{
                                     })
                                   }
                                   className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer"
-                                  title="Hapus permanen dari perangkat & Firebase"
+                                  title="Hapus permanen dari perangkat & Firebase (tanpa mengembalikan stok)"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Hapus</span>
@@ -1535,6 +1685,79 @@ export const POSView: React.FC<{
           onClose={() => setPrinterModalOpen(false)}
           onNotify={onNotify}
         />
+      )}
+
+      {/* CANCEL ORDER (VOID & RESTORE STOCK) CONFIRMATION MODAL */}
+      {cancelConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                  Batalkan Pesanan &amp; Kembalikan Stok?
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={cancelingOrder}
+                onClick={() => setCancelConfirm(null)}
+                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                Pesanan{' '}
+                <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                  {cancelConfirm.receiptNumber}
+                </span>{' '}
+                ({cancelConfirm.customerName} &middot;{' '}
+                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                  {formatIDR(cancelConfirm.total)}
+                </span>
+                ) akan dibatalkan.
+              </p>
+              <div className="rounded-lg bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 p-3 space-y-1 max-h-40 overflow-y-auto">
+                {cancelConfirm.items.map((it, i) => (
+                  <div key={`${it.medicineId}-${i}`} className="flex justify-between gap-2 font-mono text-[11px]">
+                    <span className="font-sans text-slate-800 dark:text-slate-200 truncate">
+                      {it.name}
+                    </span>
+                    <span className="text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                      +{it.quantity} {it.unitLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-slate-500 dark:text-slate-400">
+                Seluruh stok obat di atas (kemasan maupun eceran) akan{' '}
+                <strong>dikembalikan otomatis ke daftar barang Firebase</strong>, dan transaksi
+                ini dihapus dari riwayat serta rekap shift.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={cancelingOrder}
+                onClick={() => setCancelConfirm(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                disabled={cancelingOrder}
+                onClick={() => void handleConfirmCancelOrder()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{cancelingOrder ? 'Mengembalikan stok...' : 'Ya, Batalkan & Kembalikan Stok'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* HARD DELETE CONFIRMATION MODAL */}

@@ -21,7 +21,7 @@ import {
   setActiveWarehouse,
   subscribeMedicines,
 } from './lib/firestoreRepo';
-import { deductBatchesFEFO, makeId } from './lib/pricing';
+import { deductBatchesFEFO, makeId, sortBatchesFEFO } from './lib/pricing';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastStack, type ToastKind, type ToastMessage } from './components/Toast';
 import { LoginView, WarehouseOnboarding } from './components/AuthGate';
@@ -308,6 +308,103 @@ function ApotekKuCashierApp() {
     return deleteStockMovementsForReceipts(warehouseId, userProfile.userId, targets);
   };
 
+  // Cancel a completed POS order and restore both pack and loose retail stock to Firestore
+  const handleCancelOrder = async (
+    receipt: PosReceipt
+  ): Promise<{ restoredItems: number; restoredPacks: number }> => {
+    if (!warehouseId || !activeWarehouse || !userProfile) {
+      throw new Error('Akun atau gudang belum siap.');
+    }
+    const actor = { uid: userProfile.userId, name: userProfile.displayName };
+    const accKey = `apotekku_retail_acc_${warehouseId}`;
+    const retailAcc: Record<string, number> = { ...retailSoldMap };
+    const workingMedState: Record<string, Medicine> = {};
+    let restoredItems = 0;
+    let restoredPacks = 0;
+
+    for (const item of receipt.items) {
+      const baseMed =
+        workingMedState[item.medicineId] || medicines.find((m) => m.id === item.medicineId);
+      if (!baseMed) continue;
+
+      const qty = Math.max(0, Math.round(item.quantity));
+      if (qty <= 0) continue;
+
+      const packSize = Math.max(1, Math.floor(Number(item.unitsPerPack ?? baseMed.unitsPerPack) || 1));
+      const beforePacks = Math.max(0, Math.round(baseMed.stock));
+      let afterPacks = beforePacks;
+
+      if (item.isRetail && packSize > 1) {
+        const soldLoose = Math.max(0, Math.round(retailAcc[baseMed.id] || 0));
+        const currentTotalRetail = beforePacks * packSize - soldLoose;
+        const newTotalRetail = currentTotalRetail + qty;
+        afterPacks = Math.ceil(newTotalRetail / packSize);
+        const newSoldLoose = afterPacks * packSize - newTotalRetail;
+        if (newSoldLoose > 0) retailAcc[baseMed.id] = newSoldLoose;
+        else delete retailAcc[baseMed.id];
+      } else {
+        afterPacks = beforePacks + qty;
+      }
+
+      const packDelta = afterPacks - beforePacks;
+      restoredItems += 1;
+      if (packDelta <= 0) continue;
+
+      restoredPacks += packDelta;
+      const updatedBatches = sortBatchesFEFO([...(baseMed.batches || [])]);
+      const targetBatchNumber = (item.batchNumber || updatedBatches[0]?.batchNumber || 'BATAL-POS').trim();
+      const idx = updatedBatches.findIndex((b) => b.batchNumber === targetBatchNumber);
+      if (idx >= 0) {
+        updatedBatches[idx] = {
+          ...updatedBatches[idx],
+          quantity: Math.max(0, Math.round(updatedBatches[idx].quantity) + packDelta),
+        };
+      } else {
+        updatedBatches.push({
+          id: makeId('b'),
+          batchNumber: targetBatchNumber,
+          expiryDate: updatedBatches[0]?.expiryDate || '',
+          quantity: packDelta,
+          buyPrice: baseMed.buyPrice,
+        });
+      }
+
+      const updatedMed: Medicine = {
+        ...baseMed,
+        stock: afterPacks,
+        batches: sortBatchesFEFO(updatedBatches),
+      };
+      workingMedState[baseMed.id] = updatedMed;
+
+      await saveMedicine(
+        warehouseId,
+        baseMed.memberUids?.length ? baseMed.memberUids : activeWarehouse.memberUids,
+        updatedMed,
+        actor,
+        baseMed.id
+      );
+
+      await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
+        medicineId: baseMed.id,
+        medicineName: baseMed.name,
+        delta: packDelta,
+        reason: `[BATAL POS ${receipt.receiptNumber}] ${receipt.customerName}${item.isRetail ? ' (ecer)' : ''}`.slice(0, 160),
+        batchNumber: targetBatchNumber,
+        actorUid: actor.uid,
+        actorName: actor.name,
+      });
+    }
+
+    setRetailSoldMap(retailAcc);
+    try {
+      localStorage.setItem(accKey, JSON.stringify(retailAcc));
+    } catch {
+      // ignore storage errors
+    }
+
+    return { restoredItems, restoredPacks };
+  };
+
   const handleSyncFromServer = async (): Promise<number> => {
     if (!warehouseId || !userProfile) {
       throw new Error('Akun atau gudang belum siap.');
@@ -395,6 +492,7 @@ function ApotekKuCashierApp() {
             retailSoldMap={retailSoldMap}
             onCheckout={handlePOSCheckout}
             onDeleteReceipts={handleDeleteReceipts}
+            onCancelOrder={handleCancelOrder}
             onSyncFromServer={handleSyncFromServer}
             onNotify={notify}
           />

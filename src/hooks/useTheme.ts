@@ -4,13 +4,13 @@ export type ThemeMode = 'light' | 'dark';
 
 export function useTheme() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    if (typeof window === 'undefined') return 'light';
+    if (typeof window === 'undefined') return 'dark';
     try {
-      const saved = localStorage.getItem('apotekku_theme');
+      const saved = localStorage.getItem('apotekku_theme_v2');
       if (saved === 'dark' || saved === 'light') return saved;
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      return 'dark';
     } catch {
-      return 'light';
+      return 'dark';
     }
   });
 
@@ -22,7 +22,7 @@ export function useTheme() {
       root.classList.remove('dark');
     }
     try {
-      localStorage.setItem('apotekku_theme', theme);
+      localStorage.setItem('apotekku_theme_v2', theme);
     } catch {
       // ignore storage errors
     }

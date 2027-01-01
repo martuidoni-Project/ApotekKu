@@ -199,6 +199,8 @@ export interface PosReceipt {
     name: string;
     unitLabel: string;
     isRetail: boolean;
+    unitsPerPack?: number;
+    batchNumber?: string;
     quantity: number;
     unitPrice: number;
     subtotal: number;

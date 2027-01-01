@@ -17,21 +17,21 @@ export const AppShell: React.FC<{
   const isOnline = useOnlineStatus();
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Clean Full-Width Cashier Header */}
-      <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+      <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 dark:bg-[#1E293B]/95 backdrop-blur border-b border-slate-200 dark:border-slate-700/80 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
         {/* Brand + Active Warehouse */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-700 dark:bg-emerald-600 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-700 dark:bg-emerald-500 flex items-center justify-center shrink-0">
               <svg viewBox="0 0 24 24" className="w-4.5 h-4.5" fill="none" aria-hidden="true">
-                <rect x="9.5" y="4" width="5" height="16" rx="1.4" fill="#fff" />
-                <rect x="4" y="9.5" width="16" height="5" rx="1.4" fill="#fff" />
+                <rect x="9.5" y="4" width="5" height="16" rx="1.4" className="fill-white dark:fill-slate-950" />
+                <rect x="4" y="9.5" width="16" height="5" rx="1.4" className="fill-white dark:fill-slate-950" />
               </svg>
             </div>
             <div className="leading-tight">
               <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 block">
-                ApotekKu Kasir
+                ApotekKu <span className="dark:text-emerald-400">Kasir</span>
               </span>
             </div>
           </div>
