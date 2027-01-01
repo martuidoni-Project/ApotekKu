@@ -4,23 +4,47 @@ import type { PosReceipt } from '../types/apotek';
 export type PrinterMode = 'BROWSER' | 'BLUETOOTH' | 'USB';
 export type PaperWidth = '58mm' | '80mm';
 
+export type DividerStyle = '-' | '=' | '*';
+
 export interface PrinterSettings {
   mode: PrinterMode;
   paperWidth: PaperWidth;
   autoPrint: boolean;
+  storeName: string;
+  storeSubtitle: string;
   storeAddress: string;
   storePhone: string;
+  headerNote: string;
   footerNote: string;
+  showReceiptNumber: boolean;
+  showDateTime: boolean;
+  showCashierName: boolean;
+  showCustomerName: boolean;
+  showPaymentMethod: boolean;
+  dividerStyle: DividerStyle;
 }
 
 export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   mode: 'BROWSER',
   paperWidth: '80mm',
   autoPrint: false,
+  storeName: '',
+  storeSubtitle: '',
   storeAddress: '',
   storePhone: '',
+  headerNote: '',
   footerNote: 'Terima kasih, semoga lekas sembuh.',
+  showReceiptNumber: true,
+  showDateTime: true,
+  showCashierName: true,
+  showCustomerName: true,
+  showPaymentMethod: true,
+  dividerStyle: '-',
 };
+
+export function resolveStoreName(settings: PrinterSettings, fallbackName: string): string {
+  return settings.storeName.trim() || fallbackName || 'ApotekKu';
+}
 
 export function loadPrinterSettings(warehouseId: string): PrinterSettings {
   try {
@@ -34,12 +58,22 @@ export function loadPrinterSettings(warehouseId: string): PrinterSettings {
           : 'BROWSER',
       paperWidth: parsed.paperWidth === '58mm' ? '58mm' : '80mm',
       autoPrint: Boolean(parsed.autoPrint),
+      storeName: String(parsed.storeName || ''),
+      storeSubtitle: String(parsed.storeSubtitle || ''),
       storeAddress: String(parsed.storeAddress || ''),
       storePhone: String(parsed.storePhone || ''),
+      headerNote: String(parsed.headerNote || ''),
       footerNote:
         parsed.footerNote !== undefined
           ? String(parsed.footerNote)
           : DEFAULT_PRINTER_SETTINGS.footerNote,
+      showReceiptNumber: parsed.showReceiptNumber !== false,
+      showDateTime: parsed.showDateTime !== false,
+      showCashierName: parsed.showCashierName !== false,
+      showCustomerName: parsed.showCustomerName !== false,
+      showPaymentMethod: parsed.showPaymentMethod !== false,
+      dividerStyle:
+        parsed.dividerStyle === '=' || parsed.dividerStyle === '*' ? parsed.dividerStyle : '-',
     };
   } catch {
     return DEFAULT_PRINTER_SETTINGS;
@@ -366,13 +400,28 @@ function pushLine(buf: number[], text = ''): void {
   buf.push(...toAsciiBytes(text), 0x0a);
 }
 
+function pushMultiline(buf: number[], text: string, width: number): void {
+  const paragraphs = text.split(/\r?\n/);
+  for (const p of paragraphs) {
+    if (!p.trim()) {
+      pushLine(buf, '');
+      continue;
+    }
+    for (const line of wrapLine(p, width)) {
+      pushLine(buf, line);
+    }
+  }
+}
+
 export function encodeReceiptEscPos(
   receipt: PosReceipt,
-  storeName: string,
+  fallbackStoreName: string,
   settings: PrinterSettings
 ): Uint8Array {
   const width = settings.paperWidth === '58mm' ? 32 : 48;
-  const divider = '-'.repeat(width);
+  const dividerChar = settings.dividerStyle === '=' || settings.dividerStyle === '*' ? settings.dividerStyle : '-';
+  const divider = dividerChar.repeat(width);
+  const storeName = resolveStoreName(settings, fallbackStoreName);
   const buf: number[] = [];
 
   // Initialize printer
@@ -382,28 +431,43 @@ export function encodeReceiptEscPos(
   buf.push(0x1b, 0x61, 0x01); // align center
   buf.push(0x1b, 0x45, 0x01); // bold on
   buf.push(0x1d, 0x21, 0x01); // double height
-  for (const line of wrapLine(storeName || 'ApotekKu', width)) {
-    pushLine(buf, line);
-  }
+  pushMultiline(buf, storeName, width);
   buf.push(0x1d, 0x21, 0x00); // normal size
   buf.push(0x1b, 0x45, 0x00); // bold off
+  if (settings.storeSubtitle.trim()) {
+    pushMultiline(buf, settings.storeSubtitle, width);
+  }
   if (settings.storeAddress.trim()) {
-    for (const line of wrapLine(settings.storeAddress, width)) pushLine(buf, line);
+    pushMultiline(buf, settings.storeAddress, width);
   }
   if (settings.storePhone.trim()) {
     pushLine(buf, `Telp: ${settings.storePhone.trim()}`);
   }
+  if (settings.headerNote.trim()) {
+    pushMultiline(buf, settings.headerNote, width);
+  }
   pushLine(buf, divider);
 
   // Meta (left aligned)
-  buf.push(0x1b, 0x61, 0x00); // align left
-  pushLine(buf, `No  : ${receipt.receiptNumber}`);
-  pushLine(buf, `Tgl : ${new Date(receipt.createdAt).toLocaleString('id-ID')}`);
-  pushLine(buf, `Ksr : ${receipt.cashierName}`);
-  pushLine(buf, `Plg : ${receipt.customerName}`);
-  pushLine(buf, divider);
+  const hasMeta =
+    settings.showReceiptNumber ||
+    settings.showDateTime ||
+    settings.showCashierName ||
+    settings.showCustomerName;
+
+  if (hasMeta) {
+    buf.push(0x1b, 0x61, 0x00); // align left
+    if (settings.showReceiptNumber) pushLine(buf, `No  : ${receipt.receiptNumber}`);
+    if (settings.showDateTime) {
+      pushLine(buf, `Tgl : ${new Date(receipt.createdAt).toLocaleString('id-ID')}`);
+    }
+    if (settings.showCashierName) pushLine(buf, `Ksr : ${receipt.cashierName}`);
+    if (settings.showCustomerName) pushLine(buf, `Plg : ${receipt.customerName}`);
+    pushLine(buf, divider);
+  }
 
   // Items
+  buf.push(0x1b, 0x61, 0x00); // align left
   for (const it of receipt.items) {
     buf.push(0x1b, 0x45, 0x01);
     for (const line of wrapLine(it.name, width)) pushLine(buf, line);
@@ -427,16 +491,18 @@ export function encodeReceiptEscPos(
   buf.push(0x1b, 0x45, 0x01);
   pushLine(buf, padPair('TOTAL', formatRpPlain(receipt.total), width));
   buf.push(0x1b, 0x45, 0x00);
-  pushLine(buf, padPair(`Bayar (${receipt.paymentMethod})`, formatRpPlain(receipt.cashReceived), width));
+  const payLabel = settings.showPaymentMethod ? `Bayar (${receipt.paymentMethod})` : 'Bayar';
+  pushLine(buf, padPair(payLabel, formatRpPlain(receipt.cashReceived), width));
   if (receipt.paymentMethod === 'TUNAI') {
     pushLine(buf, padPair('Kembali', formatRpPlain(receipt.changeAmount), width));
   }
 
   // Footer
-  buf.push(0x1b, 0x61, 0x01);
-  pushLine(buf, '');
-  const footer = settings.footerNote.trim() || 'Terima kasih, semoga lekas sembuh.';
-  for (const line of wrapLine(footer, width)) pushLine(buf, line);
+  if (settings.footerNote.trim()) {
+    buf.push(0x1b, 0x61, 0x01);
+    pushLine(buf, '');
+    pushMultiline(buf, settings.footerNote, width);
+  }
   pushLine(buf, '');
   pushLine(buf, '');
   pushLine(buf, '');
@@ -447,16 +513,21 @@ export function encodeReceiptEscPos(
   return new Uint8Array(buf);
 }
 
-export function encodeTestPrintEscPos(storeName: string, settings: PrinterSettings): Uint8Array {
+export function encodeTestPrintEscPos(fallbackStoreName: string, settings: PrinterSettings): Uint8Array {
   const width = settings.paperWidth === '58mm' ? 32 : 48;
-  const divider = '-'.repeat(width);
+  const dividerChar = settings.dividerStyle === '=' || settings.dividerStyle === '*' ? settings.dividerStyle : '-';
+  const divider = dividerChar.repeat(width);
+  const storeName = resolveStoreName(settings, fallbackStoreName);
   const buf: number[] = [];
 
   buf.push(0x1b, 0x40);
   buf.push(0x1b, 0x61, 0x01);
   buf.push(0x1b, 0x45, 0x01);
-  pushLine(buf, storeName || 'ApotekKu Kasir');
+  pushMultiline(buf, storeName, width);
   buf.push(0x1b, 0x45, 0x00);
+  if (settings.storeSubtitle.trim()) pushMultiline(buf, settings.storeSubtitle, width);
+  if (settings.storeAddress.trim()) pushMultiline(buf, settings.storeAddress, width);
+  if (settings.storePhone.trim()) pushLine(buf, `Telp: ${settings.storePhone.trim()}`);
   pushLine(buf, 'UJI CETAK PRINTER THERMAL');
   pushLine(buf, divider);
   buf.push(0x1b, 0x61, 0x00);
@@ -465,7 +536,8 @@ export function encodeTestPrintEscPos(storeName: string, settings: PrinterSettin
   pushLine(buf, padPair('Waktu', new Date().toLocaleTimeString('id-ID'), width));
   pushLine(buf, divider);
   buf.push(0x1b, 0x61, 0x01);
-  pushLine(buf, 'Printer siap digunakan!');
+  if (settings.footerNote.trim()) pushMultiline(buf, settings.footerNote, width);
+  else pushLine(buf, 'Printer siap digunakan!');
   pushLine(buf, '');
   pushLine(buf, '');
   pushLine(buf, '');

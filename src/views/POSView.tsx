@@ -21,6 +21,7 @@ import {
   type CashierRoundingStep,
 } from '../lib/pricing';
 import { PrinterSettingsModal } from '../components/PrinterSettingsModal';
+import { ReceiptPaper } from '../components/ReceiptPaper';
 import {
   encodeReceiptEscPos,
   getConnectedPrinter,
@@ -975,71 +976,12 @@ export const POSView: React.FC<{
             </div>
 
             <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100 dark:bg-slate-950">
-              <div
+              <ReceiptPaper
                 id="thermal-receipt-print-area"
-                data-paper-width={printerSettings.paperWidth}
-                className={`mx-auto ${
-                  printerSettings.paperWidth === '58mm' ? 'w-[48mm]' : 'w-[72mm]'
-                } max-w-full bg-white text-black p-3 font-mono text-[11px] leading-snug shadow-sm`}
-              >
-                <div className="text-center border-b border-dashed border-black pb-2 mb-2">
-                  <p className="text-sm font-bold">{warehouseName}</p>
-                  {printerSettings.storeAddress && (
-                    <p className="text-[10px]">{printerSettings.storeAddress}</p>
-                  )}
-                  {printerSettings.storePhone && (
-                    <p className="text-[10px]">Telp: {printerSettings.storePhone}</p>
-                  )}
-                </div>
-                <div className="space-y-0.5 text-[10px] border-b border-dashed border-black pb-2 mb-2">
-                  <p>No: {printReceipt.receiptNumber}</p>
-                  <p>Tgl: {new Date(printReceipt.createdAt).toLocaleString('id-ID')}</p>
-                  <p>Kasir: {printReceipt.cashierName}</p>
-                  <p>Pelanggan: {printReceipt.customerName}</p>
-                </div>
-                <div className="space-y-1.5 border-b border-dashed border-black pb-2 mb-2">
-                  {printReceipt.items.map((it, idx) => (
-                    <div key={idx}>
-                      <p className="font-semibold">{it.name}</p>
-                      <div className="flex justify-between">
-                        <span>
-                          {it.quantity} {it.unitLabel} x {formatNumber(it.unitPrice)}
-                        </span>
-                        <span>{formatNumber(it.subtotal)}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="space-y-0.5">
-                  <div className="flex justify-between">
-                    <span>Subtotal</span>
-                    <span>{formatIDR(printReceipt.subtotal)}</span>
-                  </div>
-                  {printReceipt.discount > 0 && (
-                    <div className="flex justify-between">
-                      <span>Diskon</span>
-                      <span>-{formatIDR(printReceipt.discount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-bold text-xs pt-1 border-t border-black">
-                    <span>TOTAL</span>
-                    <span>{formatIDR(printReceipt.total)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Bayar ({printReceipt.paymentMethod})</span>
-                    <span>{formatIDR(printReceipt.cashReceived)}</span>
-                  </div>
-                  {printReceipt.paymentMethod === 'TUNAI' && (
-                    <div className="flex justify-between">
-                      <span>Kembali</span>
-                      <span>{formatIDR(printReceipt.changeAmount)}</span>
-                    </div>
-                  )}
-                </div>
-                <p className="mt-4 text-center text-[10px]">
-                  {printerSettings.footerNote || 'Terima kasih, semoga lekas sembuh.'}
-                </p>
-              </div>
+                receipt={printReceipt}
+                fallbackStoreName={warehouseName}
+                settings={printerSettings}
+              />
             </div>
 
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
@@ -1077,6 +1019,7 @@ export const POSView: React.FC<{
       {printerModalOpen && (
         <PrinterSettingsModal
           storeName={warehouseName}
+          cashierName={cashierName}
           settings={printerSettings}
           connected={connectedPrinter}
           onChangeSettings={handleUpdatePrinterSettings}
