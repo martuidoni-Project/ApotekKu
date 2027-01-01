@@ -73,6 +73,8 @@ export const POSView: React.FC<{
 }> = ({ warehouseId, warehouseName, cashierName, medicines, onCheckout, onNotify }) => {
   const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [visibleCount, setVisibleCount] = useState(60);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('Umum');
   const [paymentMethod, setPaymentMethod] = useState<PosReceipt['paymentMethod']>('TUNAI');
@@ -99,19 +101,26 @@ export const POSView: React.FC<{
     }
   }, [tab]);
 
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    medicines.forEach((m) => {
+      if (m.category?.trim()) set.add(m.category.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [medicines]);
+
   const filteredMedicines = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return medicines.slice(0, 60);
-    return medicines
-      .filter((m) =>
-        [m.name, m.genericName, m.barcode, m.manufacturer]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(q)
-      )
-      .slice(0, 60);
-  }, [medicines, search]);
+    return medicines.filter((m) => {
+      if (categoryFilter !== 'ALL' && m.category !== categoryFilter) return false;
+      if (!q) return true;
+      return [m.name, m.genericName, m.barcode, m.manufacturer, m.category]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [medicines, search, categoryFilter]);
 
   const addToCart = (med: Medicine, isRetail: boolean) => {
     const calc = calculateMedicinePricing(med);
@@ -120,11 +129,6 @@ export const POSView: React.FC<{
     const unitPrice = isRetail ? calc.finalRetailSellPrice : calc.finalSellPrice;
     const costEstimate = isRetail ? calc.effectiveCostPerRetail : calc.effectiveCostPerPack;
     const earliest = getEarliestBatch(med);
-
-    if (med.stock <= 0) {
-      onNotify('error', `Stok ${med.name} habis.`);
-      return;
-    }
 
     setCart((prev) => {
       const existing = prev.find((c) => c.key === key);
@@ -143,7 +147,7 @@ export const POSView: React.FC<{
           unitPrice: Math.round(unitPrice),
           costEstimate: Math.round(costEstimate),
           quantity: 1,
-          maxStockPacks: med.stock,
+          maxStockPacks: 999999,
           batchNumber: earliest?.batchNumber,
           expiryDate: earliest?.expiryDate,
         },
@@ -277,7 +281,7 @@ export const POSView: React.FC<{
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Point of Sale Desktop &middot; Mendukung Barcode USB
+            Point of Sale Desktop &middot; Daftar Barang dari APK ({formatNumber(medicines.length)} item)
           </p>
           <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Kasir Apotek
@@ -312,48 +316,65 @@ export const POSView: React.FC<{
       {/* CASHIER TAB (Wide-screen 2-column POS) */}
       {tab === 'cashier' && (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
-          {/* Left: Product search + catalog */}
+          {/* Left: Product search + catalog (NO stock numbers shown) */}
           <div className="lg:col-span-7 space-y-3">
-            <div className="relative">
-              <Barcode className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                ref={searchRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleBarcodeEnter}
-                placeholder="Scan barcode USB atau ketik nama obat lalu tekan Enter..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-11 pr-4 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
-              />
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Barcode className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setVisibleCount(60);
+                  }}
+                  onKeyDown={handleBarcodeEnter}
+                  placeholder="Scan barcode USB atau ketik nama barang lalu tekan Enter..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-11 pr-4 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setVisibleCount(60);
+                }}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-3 text-xs font-medium text-slate-800 dark:text-slate-200 sm:max-w-[190px]"
+              >
+                <option value="ALL">Semua Kategori</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-2.5 max-h-[calc(100vh-260px)] overflow-y-auto pr-1">
-              {filteredMedicines.map((med) => {
+            <div className="grid sm:grid-cols-2 gap-2.5 max-h-[calc(100vh-270px)] overflow-y-auto pr-1">
+              {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = calculateMedicinePricing(med);
-                const outOfStock = med.stock <= 0;
                 const canRetail = med.unitsPerPack > 1;
                 return (
                   <div
                     key={med.id}
-                    className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 ${
-                      outOfStock ? 'opacity-55' : ''
-                    }`}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 hover:border-emerald-300 dark:hover:border-emerald-800 transition-colors"
                   >
                     <div>
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
                         {med.name}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                        Stok: {formatNumber(med.stock)} {med.unit}
-                        {canRetail ? ` (${formatNumber(med.stock * med.unitsPerPack)} ${med.retailUnitName})` : ''}
-                      </p>
+                      {(med.category || med.manufacturer) && (
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        disabled={outOfStock}
                         onClick={() => addToCart(med, false)}
-                        className="flex-1 px-2.5 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors disabled:cursor-not-allowed cursor-pointer"
+                        className="flex-1 px-2.5 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors cursor-pointer"
                       >
                         <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
                           {med.unit}
@@ -365,9 +386,8 @@ export const POSView: React.FC<{
                       {canRetail && (
                         <button
                           type="button"
-                          disabled={outOfStock}
                           onClick={() => addToCart(med, true)}
-                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors disabled:cursor-not-allowed cursor-pointer"
+                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer"
                         >
                           <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                             Ecer {med.retailUnitName}
@@ -381,9 +401,20 @@ export const POSView: React.FC<{
                   </div>
                 );
               })}
+              {filteredMedicines.length > visibleCount && (
+                <div className="sm:col-span-2 flex items-center justify-center gap-2 py-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 60)}
+                    className="px-4 py-2 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 text-xs font-semibold cursor-pointer"
+                  >
+                    Tampilkan +60 ({formatNumber(filteredMedicines.length - visibleCount)} lagi)
+                  </button>
+                </div>
+              )}
               {filteredMedicines.length === 0 && (
                 <div className="sm:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500">
-                  Obat tidak ditemukan di katalog gudang.
+                  Barang tidak ditemukan di daftar jual.
                 </div>
               )}
             </div>

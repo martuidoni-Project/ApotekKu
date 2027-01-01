@@ -47,15 +47,15 @@ export const LoginView: React.FC<{
 
         <div className="relative z-10 p-10 max-w-lg text-white">
           <h2 className="font-display text-3xl font-bold leading-tight text-balance">
-            Kelola gudang FEFO, faktur PBF, dan kasir POS dalam satu layar desktop.
+            Kasir ApotekKu yang cepat, ringkas, dan siap cetak struk di PC.
           </h2>
           <p className="mt-3 text-sm text-emerald-100/90 leading-relaxed">
-            Terhubung langsung dengan database Firebase ApotekKu Android Anda, lengkap dengan pemindaian faktur multi-halaman berbasis AI dan mode kerja offline.
+            Daftar barang jual tersinkron otomatis dari aplikasi Android ApotekKu Anda—mendukung scanner barcode USB, penjualan kemasan maupun eceran, dan cetak struk thermal.
           </p>
           <div className="mt-6 flex items-center gap-3 text-xs text-emerald-100/80">
-            <span>Sinkronisasi Real-Time</span>
+            <span>Sinkron Katalog APK</span>
             <span aria-hidden="true">·</span>
-            <span>Barcode USB POS</span>
+            <span>Barcode USB</span>
             <span aria-hidden="true">·</span>
             <span>Printer Thermal</span>
           </div>
@@ -84,13 +84,13 @@ export const LoginView: React.FC<{
 
         <div className="my-auto w-full max-w-md mx-auto py-12">
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Portal Web Desktop &amp; PWA
+            Sistem Kasir Desktop &amp; PWA
           </p>
           <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
-            Masuk ke ApotekKu
+            Masuk ke ApotekKu Kasir
           </h1>
           <p className="mt-2.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Gunakan akun Google yang sama dengan aplikasi Android ApotekKu agar inventaris obat, arsip faktur, dan mutasi stok langsung tersinkron.
+            Gunakan akun Google yang sama dengan aplikasi Android ApotekKu agar daftar barang jual dan harga langsung tersinkron.
           </p>
 
           {error && (
@@ -111,16 +111,16 @@ export const LoginView: React.FC<{
 
           <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 gap-4 text-xs text-slate-600 dark:text-slate-400">
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-200">Batch FEFO</p>
-              <p className="mt-0.5">Monitor ED otomatis</p>
+              <p className="font-semibold text-slate-900 dark:text-slate-200">Katalog APK</p>
+              <p className="mt-0.5">Sinkron otomatis</p>
             </div>
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-200">AI Faktur</p>
-              <p className="mt-0.5">Scan PPN &amp; diskon</p>
+              <p className="font-semibold text-slate-900 dark:text-slate-200">Barcode USB</p>
+              <p className="mt-0.5">Scan langsung masuk</p>
             </div>
             <div>
-              <p className="font-semibold text-slate-900 dark:text-slate-200">Kasir PC</p>
-              <p className="mt-0.5">Ecer &amp; thermal print</p>
+              <p className="font-semibold text-slate-900 dark:text-slate-200">Struk Thermal</p>
+              <p className="mt-0.5">Siap cetak 80mm</p>
             </div>
           </div>
         </div>

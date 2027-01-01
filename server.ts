@@ -390,6 +390,14 @@ ${JSON.stringify(catalog)}`,
                 .replace(
                   'setupForwardConsoleHandler(transport, forwardConsole);',
                   '/* console forward disabled without WS */'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("send was called before connect");',
+                  'else return;'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("invoke was called before connect");',
+                  'else return undefined;'
                 );
             }
           },
