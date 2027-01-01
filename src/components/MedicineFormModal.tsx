@@ -55,7 +55,7 @@ export const MedicineFormModal: React.FC<MedicineFormModalProps> = ({
     String(initial?.buyDiscountPercent ?? 0)
   );
   const [includeTax11, setIncludeTax11] = useState<boolean>(initial?.includeTax11 ?? true);
-  const [marginPercent, setMarginPercent] = useState<string>(String(initial?.marginPercent ?? 25));
+  const [marginPercent, setMarginPercent] = useState<string>(String(initial?.marginPercent ?? 10));
   const [hasCustomSellPrice, setHasCustomSellPrice] = useState<boolean>(
     initial?.hasCustomSellPrice ?? false
   );

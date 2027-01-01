@@ -260,7 +260,7 @@ export function mapMedicineDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): 
     buyPrice: Number(d.buyPrice ?? d.purchasePrice ?? d.hna ?? d.hargaBeli ?? 0) || 0,
     buyDiscountPercent: Number(d.buyDiscountPercent ?? d.discountPercent ?? 0) || 0,
     includeTax11: Boolean(d.includeTax11 ?? false),
-    marginPercent: Number(d.marginPercent ?? 25) || 0,
+    marginPercent: Number(d.marginPercent ?? 10) || 0,
     sellPrice: Number(d.sellPrice ?? d.hargaJual ?? 0) || 0,
     hasCustomSellPrice: Boolean(d.hasCustomSellPrice ?? false),
     unitsPerPack: Math.max(1, Number(d.unitsPerPack ?? d.isiPerKemasan ?? 1) || 1),
