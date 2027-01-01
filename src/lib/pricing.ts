@@ -44,6 +44,18 @@ export function roundToNearestHundred(value: number): number {
   return Math.ceil(value / 100) * 100;
 }
 
+export function roundUpToStep(value: number, step: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (!Number.isFinite(step) || step <= 0) return Math.round(value);
+  return Math.ceil(value / step) * step;
+}
+
+export function roundToNearestFiveHundred(value: number): number {
+  return roundUpToStep(value, 500);
+}
+
+export type CashierRoundingStep = 0 | 100 | 500 | 1000;
+
 export interface CalculatedPricing {
   netBuyBeforeTax: number;
   effectiveCostPerPack: number;
@@ -65,20 +77,24 @@ export function calculateMedicinePricing(input: {
   sellPrice: number;
   hasCustomRetailPrice: boolean;
   retailSellPrice: number;
+  roundingStep?: number;
 }): CalculatedPricing {
   const buy = Math.max(0, Number(input.buyPrice) || 0);
   const disc = Math.min(99, Math.max(0, Number(input.buyDiscountPercent) || 0));
   const margin = Math.max(0, Number(input.marginPercent) || 0);
   const units = Math.max(1, Math.floor(Number(input.unitsPerPack) || 1));
+  const step = input.roundingStep === undefined ? 500 : Math.max(0, Number(input.roundingStep) || 0);
 
   const netBuyBeforeTax = buy * (1 - disc / 100);
   const effectiveCostPerPack = input.includeTax11 ? netBuyBeforeTax * 1.11 : netBuyBeforeTax;
   const effectiveCostPerRetail = effectiveCostPerPack / units;
 
-  const autoSellPrice = roundToNearestHundred(effectiveCostPerPack * (1 + margin / 100));
+  const rawAutoSellPrice = effectiveCostPerPack * (1 + margin / 100);
+  const autoSellPrice = roundUpToStep(rawAutoSellPrice, step);
   const finalSellPrice = input.hasCustomSellPrice && input.sellPrice > 0 ? input.sellPrice : autoSellPrice;
 
-  const autoRetailSellPrice = roundToNearestHundred(finalSellPrice / units);
+  const rawAutoRetailSellPrice = finalSellPrice / units;
+  const autoRetailSellPrice = roundUpToStep(rawAutoRetailSellPrice, step);
   const finalRetailSellPrice =
     input.hasCustomRetailPrice && input.retailSellPrice > 0
       ? input.retailSellPrice

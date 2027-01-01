@@ -17,6 +17,8 @@ import {
   formatNumber,
   getEarliestBatch,
   makeId,
+  roundUpToStep,
+  type CashierRoundingStep,
 } from '../lib/pricing';
 import { PrinterSettingsModal } from '../components/PrinterSettingsModal';
 import {
@@ -65,6 +67,41 @@ function saveShift(warehouseId: string, shift: ShiftSession | null): void {
   }
 }
 
+function loadRoundingStep(warehouseId: string): CashierRoundingStep {
+  try {
+    const raw = localStorage.getItem(`apotekku_rounding_${warehouseId}`);
+    if (raw === '0' || raw === '100' || raw === '500' || raw === '1000') {
+      return Number(raw) as CashierRoundingStep;
+    }
+    return 500;
+  } catch {
+    return 500;
+  }
+}
+
+function saveRoundingStep(warehouseId: string, step: CashierRoundingStep): void {
+  try {
+    localStorage.setItem(`apotekku_rounding_${warehouseId}`, String(step));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getCashierPricing(med: Medicine, roundingStep: CashierRoundingStep) {
+  const calc = calculateMedicinePricing({ ...med, roundingStep });
+  const packPrice =
+    roundingStep > 0 ? roundUpToStep(calc.finalSellPrice, roundingStep) : Math.round(calc.finalSellPrice);
+  const retailPrice =
+    roundingStep > 0
+      ? roundUpToStep(calc.finalRetailSellPrice, roundingStep)
+      : Math.round(calc.finalRetailSellPrice);
+  return {
+    ...calc,
+    packPrice,
+    retailPrice,
+  };
+}
+
 export const POSView: React.FC<{
   warehouseId: string;
   warehouseName: string;
@@ -105,6 +142,9 @@ export const POSView: React.FC<{
   );
   const [printerModalOpen, setPrinterModalOpen] = useState(false);
   const [printingDirect, setPrintingDirect] = useState(false);
+  const [roundingStep, setRoundingStep] = useState<CashierRoundingStep>(() =>
+    loadRoundingStep(warehouseId)
+  );
 
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -112,6 +152,7 @@ export const POSView: React.FC<{
     setReceipts(loadReceipts(warehouseId));
     setShift(loadShift(warehouseId));
     setPrinterSettings(loadPrinterSettings(warehouseId));
+    setRoundingStep(loadRoundingStep(warehouseId));
   }, [warehouseId]);
 
   // Keep scanner focus ready when switching back to cashier
@@ -143,10 +184,10 @@ export const POSView: React.FC<{
   }, [medicines, search, categoryFilter]);
 
   const addToCart = (med: Medicine, isRetail: boolean) => {
-    const calc = calculateMedicinePricing(med);
+    const calc = getCashierPricing(med, roundingStep);
     const key = `${med.id}__${isRetail ? 'retail' : 'pack'}`;
     const unitLabel = isRetail ? med.retailUnitName || 'Strip' : med.unit || 'Box';
-    const unitPrice = isRetail ? calc.finalRetailSellPrice : calc.finalSellPrice;
+    const unitPrice = isRetail ? calc.retailPrice : calc.packPrice;
     const costEstimate = isRetail ? calc.effectiveCostPerRetail : calc.effectiveCostPerPack;
     const earliest = getEarliestBatch(med);
 
@@ -370,6 +411,23 @@ export const POSView: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={roundingStep}
+            onChange={(e) => {
+              const next = Number(e.target.value) as CashierRoundingStep;
+              setRoundingStep(next);
+              saveRoundingStep(warehouseId, next);
+            }}
+            aria-label="Pembulatan harga kasir"
+            title="Pembulatan harga jual ke atas (sesuai kasir APK)"
+            className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+          >
+            <option value={500}>Bulat Rp 500</option>
+            <option value={1000}>Bulat Rp 1.000</option>
+            <option value={100}>Bulat Rp 100</option>
+            <option value={0}>Tanpa Bulat</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setPrinterModalOpen(true)}
@@ -454,7 +512,7 @@ export const POSView: React.FC<{
 
             <div className="grid sm:grid-cols-2 gap-2.5 max-h-[calc(100vh-270px)] overflow-y-auto pr-1">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
-                const calc = calculateMedicinePricing(med);
+                const calc = getCashierPricing(med, roundingStep);
                 const canRetail = med.unitsPerPack > 1;
                 const stockQty = Math.max(0, Number(med.stock) || 0);
                 const isOutOfStock = stockQty <= 0;
@@ -505,7 +563,7 @@ export const POSView: React.FC<{
                           {med.unit}
                         </span>
                         <span className="block font-mono text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
-                          {formatIDR(calc.finalSellPrice)}
+                          {formatIDR(calc.packPrice)}
                         </span>
                       </button>
                       {canRetail && (
@@ -518,7 +576,7 @@ export const POSView: React.FC<{
                             Ecer {med.retailUnitName}
                           </span>
                           <span className="block font-mono text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                            {formatIDR(calc.finalRetailSellPrice)}
+                            {formatIDR(calc.retailPrice)}
                           </span>
                         </button>
                       )}
