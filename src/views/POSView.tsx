@@ -237,10 +237,53 @@ export const POSView: React.FC<{
     return map;
   }, [cart]);
 
-  const addToCart = (med: Medicine, isRetail: boolean) => {
+  const getStockState = (med: Medicine) => {
+    const packSize = Math.max(1, Math.floor(Number(med.unitsPerPack) || 1));
+    const canRetail = packSize > 1;
+    const retailLabel = med.retailUnitName || 'Tablet';
+    const stockPacks = Math.max(0, Number(med.stock) || 0);
+    const soldLoose = canRetail ? Math.max(0, Math.round(retailSoldMap[med.id] || 0)) : 0;
+    const totalRetailStock = canRetail
+      ? Math.max(0, stockPacks * packSize - soldLoose)
+      : stockPacks;
+    const fullPacksLeft = canRetail ? Math.floor(totalRetailStock / packSize) : stockPacks;
+    const looseLeft = canRetail ? totalRetailStock % packSize : 0;
+    const isOutOfStock = canRetail ? totalRetailStock <= 0 : stockPacks <= 0;
+    return {
+      packSize,
+      canRetail,
+      retailLabel,
+      stockPacks,
+      soldLoose,
+      totalRetailStock,
+      fullPacksLeft,
+      looseLeft,
+      isOutOfStock,
+    };
+  };
+
+  const addToCart = (med: Medicine, isRetail: boolean): boolean => {
+    const stock = getStockState(med);
+    if (stock.isOutOfStock) {
+      onNotify('error', `Stok "${med.name}" kosong, tidak bisa ditambahkan ke keranjang.`);
+      return false;
+    }
+
+    const requiredBase = isRetail ? 1 : stock.canRetail ? stock.packSize : 1;
+    const usedInCart = cartUsedRetailMap[med.id] || 0;
+    const remainingBase = Math.max(0, stock.totalRetailStock - usedInCart);
+    const unitLabel = isRetail ? stock.retailLabel : med.unit || 'Box';
+
+    if (remainingBase < requiredBase) {
+      onNotify(
+        'error',
+        `Sisa stok "${med.name}" tidak mencukupi untuk 1 ${unitLabel}.`
+      );
+      return false;
+    }
+
     const calc = getCashierPricing(med, roundingStep);
     const key = `${med.id}__${isRetail ? 'retail' : 'pack'}`;
-    const unitLabel = isRetail ? med.retailUnitName || 'Strip' : med.unit || 'Box';
     const unitPrice = isRetail ? calc.retailPrice : calc.packPrice;
     const costEstimate = isRetail ? calc.effectiveCostPerRetail : calc.effectiveCostPerPack;
     const earliest = getEarliestBatch(med);
@@ -258,16 +301,17 @@ export const POSView: React.FC<{
           name: med.name,
           unitLabel,
           isRetail,
-          unitsPerPack: Math.max(1, med.unitsPerPack || 1),
+          unitsPerPack: stock.packSize,
           unitPrice: Math.round(unitPrice),
           costEstimate: Math.round(costEstimate),
           quantity: 1,
-          maxStockPacks: 999999,
+          maxStockPacks: stock.stockPacks,
           batchNumber: earliest?.batchNumber,
           expiryDate: earliest?.expiryDate,
         },
       ];
     });
+    return true;
   };
 
   const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -277,15 +321,17 @@ export const POSView: React.FC<{
     const exactBarcode = medicines.find((m) => (m.barcode || '').toLowerCase() === code);
     if (exactBarcode) {
       e.preventDefault();
-      addToCart(exactBarcode, false);
-      setSearch('');
-      onNotify('success', `Scan: ${exactBarcode.name} ditambahkan.`);
+      if (addToCart(exactBarcode, false)) {
+        setSearch('');
+        onNotify('success', `Scan: ${exactBarcode.name} ditambahkan.`);
+      }
       return;
     }
     if (filteredMedicines.length === 1) {
       e.preventDefault();
-      addToCart(filteredMedicines[0], false);
-      setSearch('');
+      if (addToCart(filteredMedicines[0], false)) {
+        setSearch('');
+      }
     }
   };
 
@@ -294,6 +340,35 @@ export const POSView: React.FC<{
       setCart((prev) => prev.filter((c) => c.key !== key));
       return;
     }
+
+    const target = cart.find((c) => c.key === key);
+    if (!target) return;
+
+    const med = medicines.find((m) => m.id === target.medicineId);
+    if (med) {
+      const stock = getStockState(med);
+      const otherUsedBase = cart
+        .filter((c) => c.medicineId === target.medicineId && c.key !== key)
+        .reduce((s, c) => s + (c.isRetail ? c.quantity : c.quantity * Math.max(1, c.unitsPerPack || 1)), 0);
+      const unitWeight = target.isRetail ? 1 : stock.canRetail ? stock.packSize : 1;
+      const maxAllowed = Math.floor(Math.max(0, stock.totalRetailStock - otherUsedBase) / unitWeight);
+
+      if (qty > maxAllowed) {
+        onNotify(
+          'error',
+          `Stok "${target.name}" tersisa maksimal ${formatNumber(maxAllowed)} ${target.unitLabel}.`
+        );
+        if (maxAllowed <= 0) {
+          setCart((prev) => prev.filter((c) => c.key !== key));
+        } else {
+          setCart((prev) =>
+            prev.map((c) => (c.key === key ? { ...c, quantity: maxAllowed } : c))
+          );
+        }
+        return;
+      }
+    }
+
     setCart((prev) => prev.map((c) => (c.key === key ? { ...c, quantity: qty } : c)));
   };
 
@@ -671,20 +746,23 @@ export const POSView: React.FC<{
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5 max-h-[calc(100vh-215px)] sm:max-h-[calc(100vh-250px)] overflow-y-auto pr-0.5 sm:pr-1">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = getCashierPricing(med, roundingStep);
-                const packSize = Math.max(1, Math.floor(Number(med.unitsPerPack) || 1));
-                const canRetail = packSize > 1;
-                const retailLabel = med.retailUnitName || 'Tablet';
-                const stockPacks = Math.max(0, Number(med.stock) || 0);
-                const soldLoose = canRetail ? Math.max(0, Math.round(retailSoldMap[med.id] || 0)) : 0;
-                const totalRetailStock = canRetail ? Math.max(0, stockPacks * packSize - soldLoose) : stockPacks;
-                const fullPacksLeft = canRetail ? Math.floor(totalRetailStock / packSize) : stockPacks;
-                const looseLeft = canRetail ? totalRetailStock % packSize : 0;
-                const isOutOfStock = canRetail ? totalRetailStock <= 0 : stockPacks <= 0;
+                const {
+                  packSize,
+                  canRetail,
+                  retailLabel,
+                  totalRetailStock,
+                  fullPacksLeft,
+                  looseLeft,
+                  isOutOfStock,
+                } = getStockState(med);
 
                 const inCartBase = cartUsedRetailMap[med.id] || 0;
                 const projectedAfterCart = Math.max(0, totalRetailStock - inCartBase);
                 const projectedPacks = canRetail ? Math.floor(projectedAfterCart / packSize) : projectedAfterCart;
                 const projectedLoose = canRetail ? projectedAfterCart % packSize : 0;
+
+                const canAddPack = !isOutOfStock && projectedAfterCart >= (canRetail ? packSize : 1);
+                const canAddRetail = canRetail && !isOutOfStock && projectedAfterCart >= 1;
 
                 const formatQtyDetail = (packs: number, loose: number, totalUnits: number) => {
                   if (!canRetail) return `${formatNumber(packs)} ${med.unit}`;
@@ -699,7 +777,7 @@ export const POSView: React.FC<{
                     key={med.id}
                     className={`bg-white dark:bg-slate-900 border rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between gap-2 sm:gap-2.5 transition-colors min-w-0 ${
                       isOutOfStock
-                        ? 'border-rose-200 dark:border-rose-900/60 hover:border-rose-300 dark:hover:border-rose-800'
+                        ? 'border-rose-200 dark:border-rose-900/60 opacity-85'
                         : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
                     }`}
                   >
@@ -749,26 +827,68 @@ export const POSView: React.FC<{
                     <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
                       <button
                         type="button"
+                        disabled={!canAddPack}
                         onClick={() => addToCart(med, false)}
-                        className="flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors cursor-pointer"
+                        title={
+                          isOutOfStock
+                            ? 'Stok kosong'
+                            : !canAddPack
+                            ? `Sisa stok tidak cukup untuk 1 ${med.unit}`
+                            : `Tambah 1 ${med.unit}`
+                        }
+                        className={`flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg border text-left transition-colors ${
+                          canAddPack
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border-emerald-200 dark:border-emerald-800 cursor-pointer'
+                            : 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-55 cursor-not-allowed'
+                        }`}
                       >
-                        <span className="block text-[9px] sm:text-[10px] font-medium text-emerald-800 dark:text-emerald-300 truncate">
+                        <span
+                          className={`block text-[9px] sm:text-[10px] font-medium truncate ${
+                            canAddPack
+                              ? 'text-emerald-800 dark:text-emerald-300'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
                           {med.unit}
                         </span>
-                        <span className="block font-mono text-[11px] sm:text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums whitespace-nowrap">
+                        <span
+                          className={`block font-mono text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                            canAddPack
+                              ? 'text-emerald-900 dark:text-emerald-200'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
                           {formatIDR(calc.packPrice)}
                         </span>
                       </button>
                       {canRetail && (
                         <button
                           type="button"
+                          disabled={!canAddRetail}
                           onClick={() => addToCart(med, true)}
-                          className="flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer"
+                          title={
+                            isOutOfStock
+                              ? 'Stok kosong'
+                              : !canAddRetail
+                              ? `Stok ${retailLabel} sudah habis`
+                              : `Tambah 1 ${retailLabel}`
+                          }
+                          className={`flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg border text-left transition-colors ${
+                            canAddRetail
+                              ? 'bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 cursor-pointer'
+                              : 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-55 cursor-not-allowed'
+                          }`}
                         >
                           <span className="block text-[9px] sm:text-[10px] font-medium text-slate-600 dark:text-slate-400 truncate">
                             Ecer {med.retailUnitName}
                           </span>
-                          <span className="block font-mono text-[11px] sm:text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+                          <span
+                            className={`block font-mono text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                              canAddRetail
+                                ? 'text-slate-900 dark:text-slate-100'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
                             {formatIDR(calc.retailPrice)}
                           </span>
                         </button>
