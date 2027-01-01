@@ -90,14 +90,28 @@ function saveRoundingStep(warehouseId: string, step: CashierRoundingStep): void 
 
 function getCashierPricing(med: Medicine, roundingStep: CashierRoundingStep) {
   const calc = calculateMedicinePricing({ ...med, roundingStep });
+  const units = Math.max(1, Math.floor(Number(med.unitsPerPack) || 1));
+
+  // Always prefer exact sellPrice/retailSellPrice saved by the Android APK in Firestore.
+  // Only fall back to HNA + discount + PPN + margin calculation when stored price is 0.
+  const rawPackPrice =
+    Number(med.sellPrice) > 0 ? Number(med.sellPrice) : calc.autoSellPrice;
+  const rawRetailPrice =
+    Number(med.retailSellPrice) > 0
+      ? Number(med.retailSellPrice)
+      : units > 1
+      ? rawPackPrice / units
+      : rawPackPrice;
+
   const packPrice =
-    roundingStep > 0 ? roundUpToStep(calc.finalSellPrice, roundingStep) : Math.round(calc.finalSellPrice);
+    roundingStep > 0 ? roundUpToStep(rawPackPrice, roundingStep) : Math.round(rawPackPrice);
   const retailPrice =
-    roundingStep > 0
-      ? roundUpToStep(calc.finalRetailSellPrice, roundingStep)
-      : Math.round(calc.finalRetailSellPrice);
+    roundingStep > 0 ? roundUpToStep(rawRetailPrice, roundingStep) : Math.round(rawRetailPrice);
+
   return {
     ...calc,
+    rawPackPrice: Math.round(rawPackPrice),
+    rawRetailPrice: Math.round(rawRetailPrice),
     packPrice,
     retailPrice,
   };
