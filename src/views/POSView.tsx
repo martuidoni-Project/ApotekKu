@@ -472,14 +472,14 @@ export const POSView: React.FC<{
         </div>
       </div>
 
-      {/* CASHIER TAB (Wide-screen 2-column POS) */}
+      {/* CASHIER TAB (Always 2-column side-by-side POS on phone, tablet, & desktop) */}
       {tab === 'cashier' && (
-        <div className="grid lg:grid-cols-12 gap-5 items-start">
+        <div className="grid grid-cols-12 gap-2 sm:gap-3.5 lg:gap-5 items-start">
           {/* Left: Product search + catalog (with live warehouse stock) */}
-          <div className="lg:col-span-7 space-y-3">
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="relative flex-1">
-                <Barcode className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <div className="col-span-6 sm:col-span-7 space-y-2 sm:space-y-3 min-w-0">
+            <div className="flex flex-col md:flex-row gap-2 sm:gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Barcode className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   ref={searchRef}
                   type="text"
@@ -489,8 +489,8 @@ export const POSView: React.FC<{
                     setVisibleCount(60);
                   }}
                   onKeyDown={handleBarcodeEnter}
-                  placeholder="Scan barcode USB atau ketik nama barang lalu tekan Enter..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-11 pr-4 py-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                  placeholder="Scan / cari obat..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 sm:pl-11 pr-2.5 sm:pr-4 py-2 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
                 />
               </div>
               <select
@@ -499,7 +499,7 @@ export const POSView: React.FC<{
                   setCategoryFilter(e.target.value);
                   setVisibleCount(60);
                 }}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-3 text-xs font-medium text-slate-800 dark:text-slate-200 sm:max-w-[190px]"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[180px]"
               >
                 <option value="ALL">Semua Kategori</option>
                 {categories.map((cat) => (
@@ -510,7 +510,7 @@ export const POSView: React.FC<{
               </select>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-2.5 max-h-[calc(100vh-270px)] overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5 max-h-[calc(100vh-215px)] sm:max-h-[calc(100vh-250px)] overflow-y-auto pr-0.5 sm:pr-1">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = getCashierPricing(med, roundingStep);
                 const canRetail = med.unitsPerPack > 1;
@@ -519,27 +519,27 @@ export const POSView: React.FC<{
                 return (
                   <div
                     key={med.id}
-                    className={`bg-white dark:bg-slate-900 border rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors ${
+                    className={`bg-white dark:bg-slate-900 border rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between gap-2 sm:gap-2.5 transition-colors min-w-0 ${
                       isOutOfStock
                         ? 'border-rose-200 dark:border-rose-900/60 hover:border-rose-300 dark:hover:border-rose-800'
                         : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
                     }`}
                   >
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words">
                         {med.name}
                       </p>
                       {(med.category || med.manufacturer) && (
-                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                        <p className="mt-0.5 text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                           {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
                         </p>
                       )}
                       {isOutOfStock ? (
-                        <p className="mt-1.5 text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400">
+                        <p className="mt-1 sm:mt-1.5 text-[10px] sm:text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400 break-words">
                           Stok kosong (0 {med.unit})
                         </p>
                       ) : (
-                        <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                        <p className="mt-1 sm:mt-1.5 text-[10px] sm:text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 break-words">
                           Stok:{' '}
                           <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                             {formatNumber(stockQty)} {med.unit}
@@ -553,16 +553,16 @@ export const POSView: React.FC<{
                         </p>
                       )}
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         onClick={() => addToCart(med, false)}
-                        className="flex-1 px-2.5 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors cursor-pointer"
+                        className="flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-left transition-colors cursor-pointer"
                       >
-                        <span className="block text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                        <span className="block text-[9px] sm:text-[10px] font-medium text-emerald-800 dark:text-emerald-300 truncate">
                           {med.unit}
                         </span>
-                        <span className="block font-mono text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                        <span className="block font-mono text-[11px] sm:text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums whitespace-nowrap">
                           {formatIDR(calc.packPrice)}
                         </span>
                       </button>
@@ -570,12 +570,12 @@ export const POSView: React.FC<{
                         <button
                           type="button"
                           onClick={() => addToCart(med, true)}
-                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer"
+                          className="flex-1 min-w-0 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-left transition-colors cursor-pointer"
                         >
-                          <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                          <span className="block text-[9px] sm:text-[10px] font-medium text-slate-600 dark:text-slate-400 truncate">
                             Ecer {med.retailUnitName}
                           </span>
-                          <span className="block font-mono text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          <span className="block font-mono text-[11px] sm:text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
                             {formatIDR(calc.retailPrice)}
                           </span>
                         </button>
@@ -585,128 +585,139 @@ export const POSView: React.FC<{
                 );
               })}
               {filteredMedicines.length > visibleCount && (
-                <div className="sm:col-span-2 flex items-center justify-center gap-2 py-2">
+                <div className="md:col-span-2 flex items-center justify-center gap-2 py-2">
                   <button
                     type="button"
                     onClick={() => setVisibleCount((c) => c + 60)}
-                    className="px-4 py-2 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 text-xs font-semibold cursor-pointer"
+                    className="px-3 sm:px-4 py-2 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-semibold cursor-pointer text-center"
                   >
-                    Tampilkan +60 ({formatNumber(filteredMedicines.length - visibleCount)} lagi)
+                    +60 ({formatNumber(filteredMedicines.length - visibleCount)} lagi)
                   </button>
                 </div>
               )}
               {filteredMedicines.length === 0 && (
-                <div className="sm:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500">
+                <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center text-xs sm:text-sm text-slate-500">
                   Barang tidak ditemukan di daftar jual.
                 </div>
               )}
             </div>
           </div>
 
-          {/* Right: Cart & Payment */}
-          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-20">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="font-display font-bold text-slate-900 dark:text-slate-100">
-                Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)} item)
+          {/* Right: Cart & Payment (pinned on right across phone, tablet, & desktop) */}
+          <div className="col-span-6 sm:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-4 lg:p-5 space-y-2.5 sm:space-y-4 sticky top-[4rem] sm:top-20 max-h-[calc(100vh-4.75rem)] sm:max-h-[calc(100vh-6rem)] overflow-y-auto min-w-0">
+            <div className="flex items-center justify-between gap-1 border-b border-slate-100 dark:border-slate-800 pb-2 sm:pb-3">
+              <h3 className="font-display text-xs sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)})
               </h3>
               {cart.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setCart([])}
-                  className="text-xs text-slate-500 hover:text-rose-600 cursor-pointer"
+                  className="text-[10px] sm:text-xs text-slate-500 hover:text-rose-600 shrink-0 cursor-pointer"
                 >
-                  Kosongkan
+                  Hapus
                 </button>
               )}
             </div>
 
             {cart.length === 0 ? (
-              <div className="py-10 text-center text-sm text-slate-400">
-                Pilih obat atau scan barcode untuk memulai transaksi.
+              <div className="py-5 sm:py-10 text-center text-[11px] sm:text-sm text-slate-400 leading-snug">
+                Pilih obat di sebelah kiri untuk mulai transaksi.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto pr-1">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-48 sm:max-h-60 overflow-y-auto pr-0.5 sm:pr-1">
                 {cart.map((item) => (
-                  <div key={item.key} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div
+                    key={item.key}
+                    className="py-2 sm:py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs"
+                  >
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 lg:truncate">
                         {item.name}
                       </p>
-                      <p className="font-mono text-slate-500 tabular-nums">
+                      <p className="font-mono text-[10px] sm:text-[11px] text-slate-500 tabular-nums">
                         {formatIDR(item.unitPrice)} / {item.unitLabel}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(item.key, item.quantity - 1)}
-                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.quantity}
-                        onChange={(e) => updateCartQty(item.key, Number(e.target.value) || 1)}
-                        className="w-10 text-center font-mono font-semibold tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-transparent py-0.5"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(item.key, item.quantity + 1)}
-                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(item.key, 0)}
-                        className="ml-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex items-center justify-between lg:justify-end gap-1.5 shrink-0">
+                      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.key, item.quantity - 1)}
+                          className="w-5.5 h-5.5 sm:w-6 sm:h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.quantity}
+                          onChange={(e) => updateCartQty(item.key, Number(e.target.value) || 1)}
+                          className="w-8 sm:w-10 text-center font-mono font-semibold tabular-nums rounded border border-slate-200 dark:border-slate-700 bg-transparent py-0.5 text-[11px] sm:text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.key, item.quantity + 1)}
+                          className="w-5.5 h-5.5 sm:w-6 sm:h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(item.key, 0)}
+                          className="ml-0.5 sm:ml-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                        </button>
+                      </div>
+                      <p className="lg:w-20 text-right font-mono font-bold tabular-nums shrink-0 whitespace-nowrap">
+                        {formatIDR(item.unitPrice * item.quantity)}
+                      </p>
                     </div>
-                    <p className="w-20 text-right font-mono font-bold tabular-nums shrink-0">
-                      {formatIDR(item.unitPrice * item.quantity)}
-                    </p>
                   </div>
                 ))}
               </div>
             )}
 
             {/* Payment controls */}
-            <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2 sm:space-y-3 pt-2.5 sm:pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-2">
                 <div>
-                  <label className="block text-slate-500 mb-1">Pelanggan</label>
+                  <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
+                    Pelanggan
+                  </label>
                   <input
                     type="text"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 mb-1">Diskon (Rp)</label>
+                  <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
+                    Diskon (Rp)
+                  </label>
                   <input
                     type="number"
                     min={0}
                     value={discountInput}
                     onChange={(e) => setDiscountInput(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-mono tabular-nums"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-500 mb-1">Metode Pembayaran</label>
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                <label className="block text-slate-500 mb-0.5 sm:mb-1 text-[10px] sm:text-xs">
+                  Metode Bayar
+                </label>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
                   {(['TUNAI', 'QRIS', 'TRANSFER', 'DEBIT'] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => setPaymentMethod(m)}
-                      className={`py-1.5 rounded-md font-semibold cursor-pointer ${
+                      className={`py-1 sm:py-1.5 px-1 rounded-md text-[10px] sm:text-[11px] font-semibold cursor-pointer truncate ${
                         paymentMethod === m
                           ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
                           : 'text-slate-600 dark:text-slate-400'
@@ -718,51 +729,55 @@ export const POSView: React.FC<{
                 </div>
               </div>
 
-              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 p-3 space-y-1.5 font-mono tabular-nums">
-                <div className="flex justify-between text-slate-600 dark:text-slate-400">
+              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 p-2 sm:p-3 space-y-1 sm:space-y-1.5 font-mono tabular-nums">
+                <div className="flex justify-between gap-1 text-slate-600 dark:text-slate-400">
                   <span>Subtotal</span>
-                  <span>{formatIDR(subtotal)}</span>
+                  <span className="whitespace-nowrap">{formatIDR(subtotal)}</span>
                 </div>
                 {discount > 0 && (
-                  <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                  <div className="flex justify-between gap-1 text-amber-700 dark:text-amber-400">
                     <span>Diskon</span>
-                    <span>-{formatIDR(discount)}</span>
+                    <span className="whitespace-nowrap">-{formatIDR(discount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-base font-bold text-slate-900 dark:text-slate-100 pt-1 border-t border-slate-200 dark:border-slate-700">
+                <div className="flex justify-between gap-1 text-xs sm:text-base font-bold text-slate-900 dark:text-slate-100 pt-1 border-t border-slate-200 dark:border-slate-700">
                   <span>Total</span>
-                  <span className="text-emerald-700 dark:text-emerald-400">{formatIDR(total)}</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                    {formatIDR(total)}
+                  </span>
                 </div>
               </div>
 
               {paymentMethod === 'TUNAI' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-slate-600 dark:text-slate-400 font-medium">Uang Diterima</label>
+                <div className="space-y-1.5 sm:space-y-2">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-1 md:gap-2">
+                    <label className="text-slate-600 dark:text-slate-400 font-medium text-[10px] sm:text-xs">
+                      Uang Diterima
+                    </label>
                     <input
                       type="number"
                       min={0}
                       value={cashInput}
                       onChange={(e) => setCashInput(e.target.value)}
                       placeholder={String(total)}
-                      className="w-36 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm"
+                      className="w-full md:w-32 lg:w-36 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 sm:px-3 py-1 sm:py-1.5 text-xs sm:text-sm"
                     />
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1 sm:gap-1.5">
                     {[total, 20000, 50000, 100000].map((amt, i) => (
                       <button
                         key={i}
                         type="button"
                         onClick={() => setCashInput(String(amt))}
-                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[11px] tabular-nums cursor-pointer"
+                        className="px-1.5 sm:px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[10px] sm:text-[11px] tabular-nums cursor-pointer"
                       >
-                        {i === 0 ? 'Uang Pas' : formatIDR(amt)}
+                        {i === 0 ? 'Pas' : formatIDR(amt)}
                       </button>
                     ))}
                   </div>
-                  <div className="flex justify-between text-sm font-mono font-bold pt-1">
+                  <div className="flex justify-between gap-1 text-xs sm:text-sm font-mono font-bold pt-0.5 sm:pt-1">
                     <span className="text-slate-600 dark:text-slate-400">Kembalian</span>
-                    <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    <span className="text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                       {formatIDR(changeAmount)}
                     </span>
                   </div>
@@ -773,10 +788,12 @@ export const POSView: React.FC<{
                 type="button"
                 disabled={!canCheckout}
                 onClick={() => void handlePay()}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 sm:py-3 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-bold leading-tight transition-colors cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{processing ? 'Memproses...' : `Bayar & Cetak Struk (${formatIDR(total)})`}</span>
+                <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">
+                  {processing ? 'Memproses...' : `Bayar (${formatIDR(total)})`}
+                </span>
               </button>
             </div>
           </div>

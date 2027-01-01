@@ -19,7 +19,7 @@ export const AppShell: React.FC<{
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Clean Full-Width Cashier Header */}
-      <header className="sticky top-0 z-20 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
         {/* Brand + Active Warehouse */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
@@ -122,7 +122,7 @@ export const AppShell: React.FC<{
       )}
 
       {/* Full-Width Cashier Viewport */}
-      <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
+      <main className="flex-1 p-2 sm:p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
         {children}
       </main>
     </div>
