@@ -12,6 +12,7 @@ import {
   X,
   Info,
   Copy,
+  RefreshCw,
 } from 'lucide-react';
 import {
   calculateMedicinePricing,
@@ -152,6 +153,7 @@ export const POSView: React.FC<{
   onDeleteReceipts: (
     targets: PosReceipt[]
   ) => Promise<{ deletedCount: number; permissionDenied: boolean }>;
+  onSyncFromServer: () => Promise<number>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }> = ({
   warehouseId,
@@ -161,6 +163,7 @@ export const POSView: React.FC<{
   retailSoldMap,
   onCheckout,
   onDeleteReceipts,
+  onSyncFromServer,
   onNotify,
 }) => {
   const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
@@ -180,6 +183,7 @@ export const POSView: React.FC<{
   const [discountInput, setDiscountInput] = useState('0');
   const [cashInput, setCashInput] = useState('');
   const [processing, setProcessing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const [receipts, setReceipts] = useState<PosReceipt[]>(() => loadReceipts(warehouseId));
   const [printReceipt, setPrintReceipt] = useState<PosReceipt | null>(null);
@@ -663,6 +667,35 @@ export const POSView: React.FC<{
             <option value={100}>Bulat Rp 100</option>
             <option value={0}>Tanpa Bulat</option>
           </select>
+
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={async () => {
+              setSyncing(true);
+              try {
+                const count = await onSyncFromServer();
+                onNotify(
+                  'success',
+                  `Sinkronisasi selesai: ${formatNumber(count)} barang & harga dimuat dari server Firebase.`
+                );
+              } catch (err) {
+                onNotify(
+                  'error',
+                  err instanceof Error
+                    ? `Gagal sinkronisasi: ${err.message}`
+                    : 'Gagal memuat ulang harga dari server Firebase.'
+                );
+              } finally {
+                setSyncing(false);
+              }
+            }}
+            title="Tarik ulang semua daftar barang, stok, dan harga terbaru langsung dari server Firebase (lewati cache)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-xs font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan'}</span>
+          </button>
 
           <button
             type="button"

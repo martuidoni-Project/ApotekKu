@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   setDoc,
   addDoc,
   updateDoc,
@@ -640,6 +641,16 @@ export function subscribeMedicines(
       onError(err);
     }
   );
+}
+
+export async function fetchMedicinesFromServer(
+  warehouseId: string,
+  uid: string
+): Promise<Medicine[]> {
+  const path = `warehouses/${warehouseId}/medicines`;
+  const q = query(collection(db, path), where('memberUids', 'array-contains', uid));
+  const snap = await getDocsFromServer(q);
+  return snap.docs.map(mapMedicineDoc).sort((a, b) => a.name.localeCompare(b.name, 'id'));
 }
 
 function buildStrictMedicinePayload(params: {

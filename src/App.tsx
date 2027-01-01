@@ -10,6 +10,7 @@ import {
 import {
   createWarehouse,
   deleteStockMovementsForReceipts,
+  fetchMedicinesFromServer,
   getOrCreateUserProfile,
   getWarehouseById,
   isPermissionDeniedError,
@@ -307,6 +308,17 @@ function ApotekKuCashierApp() {
     return deleteStockMovementsForReceipts(warehouseId, userProfile.userId, targets);
   };
 
+  const handleSyncFromServer = async (): Promise<number> => {
+    if (!warehouseId || !userProfile) {
+      throw new Error('Akun atau gudang belum siap.');
+    }
+    await auth.currentUser?.getIdToken(true);
+    const fresh = await fetchMedicinesFromServer(warehouseId, userProfile.userId);
+    setMedicines(fresh);
+    setCatalogBlocked(false);
+    return fresh.length;
+  };
+
   if (!authReady || loadingWarehouse) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 gap-3">
@@ -383,6 +395,7 @@ function ApotekKuCashierApp() {
             retailSoldMap={retailSoldMap}
             onCheckout={handlePOSCheckout}
             onDeleteReceipts={handleDeleteReceipts}
+            onSyncFromServer={handleSyncFromServer}
             onNotify={notify}
           />
         )}
