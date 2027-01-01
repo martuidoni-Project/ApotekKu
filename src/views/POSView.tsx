@@ -10,6 +10,8 @@ import {
   ShoppingCart,
   Wallet,
   X,
+  Info,
+  Copy,
 } from 'lucide-react';
 import {
   calculateMedicinePricing,
@@ -203,6 +205,7 @@ export const POSView: React.FC<{
   const [roundingStep, setRoundingStep] = useState<CashierRoundingStep>(() =>
     loadRoundingStep(warehouseId)
   );
+  const [inspectedMed, setInspectedMed] = useState<Medicine | null>(null);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -796,9 +799,20 @@ export const POSView: React.FC<{
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words">
-                        {med.name}
-                      </p>
+                      <div className="flex items-start justify-between gap-1.5">
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words">
+                          {med.name}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedMed(med)}
+                          title="Lihat detail rumus & data harga dari Firebase"
+                          aria-label={`Detail harga ${med.name}`}
+                          className="p-0.5 rounded text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 shrink-0 cursor-pointer"
+                        >
+                          <Info className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       {(med.category || med.manufacturer) && (
                         <p className="mt-0.5 text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                           {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
@@ -1526,6 +1540,93 @@ export const POSView: React.FC<{
           </div>
         </div>
       )}
+
+      {/* PRICE DETAIL / FIREBASE INSPECTOR MODAL */}
+      {inspectedMed && (() => {
+        const calc = getCashierPricing(inspectedMed, roundingStep);
+        const rows: Array<[string, string]> = [
+          ['Nama Barang', inspectedMed.name],
+          ['Harga Jual Firebase (sellPrice)', formatIDR(inspectedMed.sellPrice)],
+          ['Flag Custom Jual (hasCustomSellPrice)', String(Boolean(inspectedMed.hasCustomSellPrice))],
+          ['Harga Ecer Firebase (retailSellPrice)', formatIDR(inspectedMed.retailSellPrice)],
+          ['Flag Custom Ecer (hasCustomRetailPrice)', String(Boolean(inspectedMed.hasCustomRetailPrice))],
+          ['Harga Beli / HNA (buyPrice)', formatIDR(inspectedMed.buyPrice)],
+          ['Diskon Beli (buyDiscountPercent)', `${inspectedMed.buyDiscountPercent || 0}%`],
+          ['PPN 11% (includeTax11)', String(Boolean(inspectedMed.includeTax11))],
+          ['Margin / Laba (marginPercent)', `${inspectedMed.marginPercent ?? 0}%`],
+          ['Isi per Kemasan (unitsPerPack)', `${inspectedMed.unitsPerPack || 1} ${inspectedMed.retailUnitName || ''}`],
+          ['PBF HNA per Unit (pbfHnaPerUnit)', formatIDR(inspectedMed.pbfHnaPerUnit || 0)],
+          ['PBF Diskon (pbfDiscountPercent)', `${inspectedMed.pbfDiscountPercent || 0}%`],
+          [
+            'Basis Rumus Otomatis',
+            Number(inspectedMed.pbfHnaPerUnit) > Number(inspectedMed.buyPrice)
+              ? `HNA PBF (${formatIDR(inspectedMed.pbfHnaPerUnit)})`
+              : `Harga Beli (${formatIDR(inspectedMed.buyPrice)})`,
+          ],
+          ['Rumus Otomatis Kemasan', formatIDR(calc.autoSellPrice)],
+          ['Harga Kasir Web Kemasan (aktif)', formatIDR(calc.packPrice)],
+          ['Harga Kasir Web Eceran (aktif)', formatIDR(calc.retailPrice)],
+          ['Pembulatan Aktif', roundingStep > 0 ? `Bulat Rp ${formatNumber(roundingStep)}` : 'Tanpa Bulat'],
+        ];
+        const copyText = rows.map(([k, v]) => `${k}: ${v}`).join('\n');
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+            <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                    Detail Harga dari Firebase
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Bandingkan angka asli dari APK dengan perhitungan kasir web
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedMed(null)}
+                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto flex-1 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                {rows.map(([label, val]) => (
+                  <div key={label} className="py-2 flex items-start justify-between gap-3">
+                    <span className="text-slate-500 dark:text-slate-400">{label}</span>
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 text-right break-words">
+                      {val}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(copyText);
+                      onNotify('success', 'Detail harga berhasil disalin.');
+                    } catch {
+                      onNotify('error', 'Gagal menyalin teks.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Info</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectedMed(null)}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

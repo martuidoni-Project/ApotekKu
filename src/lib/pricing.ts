@@ -77,19 +77,25 @@ export function calculateMedicinePricing(input: {
   sellPrice: number;
   hasCustomRetailPrice: boolean;
   retailSellPrice: number;
+  pbfHnaPerUnit?: number;
   roundingStep?: number;
 }): CalculatedPricing {
   const buy = Math.max(0, Number(input.buyPrice) || 0);
   const disc = Math.min(99, Math.max(0, Number(input.buyDiscountPercent) || 0));
   const margin = Math.max(0, Number(input.marginPercent) || 0);
   const units = Math.max(1, Math.floor(Number(input.unitsPerPack) || 1));
+  const pbfHna = Math.max(0, Number(input.pbfHnaPerUnit) || 0);
   const step = input.roundingStep === undefined ? 500 : Math.max(0, Number(input.roundingStep) || 0);
 
   const netBuyBeforeTax = buy * (1 - disc / 100);
   const effectiveCostPerPack = input.includeTax11 ? netBuyBeforeTax * 1.11 : netBuyBeforeTax;
   const effectiveCostPerRetail = effectiveCostPerPack / units;
 
-  const rawAutoSellPrice = effectiveCostPerPack * (1 + margin / 100);
+  // Match Android ApotekKu APK: when buyPrice is already net after a PBF discount
+  // (pbfHnaPerUnit > buyPrice), auto selling price is computed from the gross HNA (pbfHnaPerUnit).
+  const autoSellBaseBeforeTax = pbfHna > buy ? pbfHna : netBuyBeforeTax;
+  const autoSellBase = input.includeTax11 ? autoSellBaseBeforeTax * 1.11 : autoSellBaseBeforeTax;
+  const rawAutoSellPrice = autoSellBase * (1 + margin / 100);
   const autoSellPrice = roundUpToStep(rawAutoSellPrice, step);
   const finalSellPrice = input.hasCustomSellPrice && input.sellPrice > 0 ? input.sellPrice : autoSellPrice;
 
