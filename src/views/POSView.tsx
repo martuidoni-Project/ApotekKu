@@ -18,6 +18,16 @@ import {
   getEarliestBatch,
   makeId,
 } from '../lib/pricing';
+import { PrinterSettingsModal } from '../components/PrinterSettingsModal';
+import {
+  encodeReceiptEscPos,
+  getConnectedPrinter,
+  loadPrinterSettings,
+  printRawEscPos,
+  savePrinterSettings,
+  type ConnectedPrinterInfo,
+  type PrinterSettings,
+} from '../lib/thermalPrinter';
 import type { CartItem, Medicine, PosReceipt, ShiftSession } from '../types/apotek';
 
 function loadReceipts(warehouseId: string): PosReceipt[] {
@@ -87,11 +97,21 @@ export const POSView: React.FC<{
   const [shift, setShift] = useState<ShiftSession | null>(() => loadShift(warehouseId));
   const [openingCash, setOpeningCash] = useState('200000');
 
+  const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(() =>
+    loadPrinterSettings(warehouseId)
+  );
+  const [connectedPrinter, setConnectedPrinter] = useState<ConnectedPrinterInfo | null>(() =>
+    getConnectedPrinter()
+  );
+  const [printerModalOpen, setPrinterModalOpen] = useState(false);
+  const [printingDirect, setPrintingDirect] = useState(false);
+
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setReceipts(loadReceipts(warehouseId));
     setShift(loadShift(warehouseId));
+    setPrinterSettings(loadPrinterSettings(warehouseId));
   }, [warehouseId]);
 
   // Keep scanner focus ready when switching back to cashier
@@ -247,6 +267,19 @@ export const POSView: React.FC<{
       setDiscountInput('0');
       setCustomerName('Umum');
       onNotify('success', `Transaksi ${receiptNumber} berhasil disimpan.`);
+
+      const activeDirect = getConnectedPrinter();
+      if (printerSettings.autoPrint && activeDirect && printerSettings.mode === activeDirect.mode) {
+        try {
+          await printRawEscPos(encodeReceiptEscPos(receipt, warehouseName, printerSettings));
+          onNotify('success', `Struk otomatis dikirim ke ${activeDirect.name}.`);
+        } catch (err) {
+          onNotify(
+            'error',
+            err instanceof Error ? err.message : 'Gagal cetak otomatis. Gunakan tombol cetak di pratinjau.'
+          );
+        }
+      }
     } finally {
       setProcessing(false);
     }
@@ -271,8 +304,56 @@ export const POSView: React.FC<{
     };
   }, [receipts, shift]);
 
+  const handleUpdatePrinterSettings = (next: PrinterSettings) => {
+    setPrinterSettings(next);
+    savePrinterSettings(warehouseId, next);
+  };
+
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleDirectPrint = async (receipt: PosReceipt) => {
+    setPrintingDirect(true);
+    try {
+      const bytes = encodeReceiptEscPos(receipt, warehouseName, printerSettings);
+      await printRawEscPos(bytes);
+      onNotify('success', `Struk ${receipt.receiptNumber} dikirim ke ${connectedPrinter?.name || 'printer'}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mencetak ke perangkat printer.');
+    } finally {
+      setPrintingDirect(false);
+    }
+  };
+
+  const handleTestBrowserPrint = () => {
+    const sample: PosReceipt = {
+      id: 'test',
+      receiptNumber: 'TEST-PRINT',
+      createdAt: Date.now(),
+      cashierName,
+      customerName: 'Uji Cetak',
+      paymentMethod: 'TUNAI',
+      items: [
+        {
+          medicineId: 'test',
+          name: 'Contoh Obat ApotekKu',
+          unitLabel: 'Strip',
+          isRetail: false,
+          quantity: 1,
+          unitPrice: 10000,
+          subtotal: 10000,
+        },
+      ],
+      subtotal: 10000,
+      discount: 0,
+      total: 10000,
+      cashReceived: 10000,
+      changeAmount: 0,
+    };
+    setPrinterModalOpen(false);
+    setPrintReceipt(sample);
+    setTimeout(() => window.print(), 150);
   };
 
   return (
@@ -288,35 +369,55 @@ export const POSView: React.FC<{
           </h2>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs w-fit">
-          {(
-            [
-              ['cashier', 'Kasir', ShoppingCart],
-              ['history', `Riwayat (${receipts.length})`, History],
-              ['shift', 'Rekap Shift', Wallet],
-            ] as const
-          ).map(([k, label, Icon]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer ${
-                tab === k
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPrinterModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+              connectedPrinter
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+            title="Pengaturan printer thermal struk"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>
+              {connectedPrinter
+                ? `${connectedPrinter.name} (${printerSettings.paperWidth})`
+                : `Printer (${printerSettings.paperWidth})`}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs w-fit">
+            {(
+              [
+                ['cashier', 'Kasir', ShoppingCart],
+                ['history', `Riwayat (${receipts.length})`, History],
+                ['shift', 'Rekap Shift', Wallet],
+              ] as const
+            ).map(([k, label, Icon]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer ${
+                  tab === k
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* CASHIER TAB (Wide-screen 2-column POS) */}
       {tab === 'cashier' && (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
-          {/* Left: Product search + catalog (NO stock numbers shown) */}
+          {/* Left: Product search + catalog (with live warehouse stock) */}
           <div className="lg:col-span-7 space-y-3">
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">
@@ -355,10 +456,16 @@ export const POSView: React.FC<{
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = calculateMedicinePricing(med);
                 const canRetail = med.unitsPerPack > 1;
+                const stockQty = Math.max(0, Number(med.stock) || 0);
+                const isOutOfStock = stockQty <= 0;
                 return (
                   <div
                     key={med.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 hover:border-emerald-300 dark:hover:border-emerald-800 transition-colors"
+                    className={`bg-white dark:bg-slate-900 border rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors ${
+                      isOutOfStock
+                        ? 'border-rose-200 dark:border-rose-900/60 hover:border-rose-300 dark:hover:border-rose-800'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
+                    }`}
                   >
                     <div>
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
@@ -367,6 +474,24 @@ export const POSView: React.FC<{
                       {(med.category || med.manufacturer) && (
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
                           {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                      {isOutOfStock ? (
+                        <p className="mt-1.5 text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400">
+                          Stok kosong (0 {med.unit})
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                          Stok:{' '}
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            {formatNumber(stockQty)} {med.unit}
+                          </span>
+                          {canRetail && (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {' '}
+                              ({formatNumber(stockQty * med.unitsPerPack)} {med.retailUnitName})
+                            </span>
+                          )}
                         </p>
                       )}
                     </div>
@@ -777,11 +902,19 @@ export const POSView: React.FC<{
             <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100 dark:bg-slate-950">
               <div
                 id="thermal-receipt-print-area"
-                className="mx-auto w-[72mm] max-w-full bg-white text-black p-4 font-mono text-[11px] leading-snug shadow-sm"
+                data-paper-width={printerSettings.paperWidth}
+                className={`mx-auto ${
+                  printerSettings.paperWidth === '58mm' ? 'w-[48mm]' : 'w-[72mm]'
+                } max-w-full bg-white text-black p-3 font-mono text-[11px] leading-snug shadow-sm`}
               >
                 <div className="text-center border-b border-dashed border-black pb-2 mb-2">
                   <p className="text-sm font-bold">{warehouseName}</p>
-                  <p>Struk Penjualan ApotekKu</p>
+                  {printerSettings.storeAddress && (
+                    <p className="text-[10px]">{printerSettings.storeAddress}</p>
+                  )}
+                  {printerSettings.storePhone && (
+                    <p className="text-[10px]">Telp: {printerSettings.storePhone}</p>
+                  )}
                 </div>
                 <div className="space-y-0.5 text-[10px] border-b border-dashed border-black pb-2 mb-2">
                   <p>No: {printReceipt.receiptNumber}</p>
@@ -829,30 +962,54 @@ export const POSView: React.FC<{
                   )}
                 </div>
                 <p className="mt-4 text-center text-[10px]">
-                  Terima kasih, semoga lekas sembuh.
+                  {printerSettings.footerNote || 'Terima kasih, semoga lekas sembuh.'}
                 </p>
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex gap-2">
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setPrintReceipt(null)}
-                className="flex-1 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Tutup
               </button>
               <button
                 type="button"
                 onClick={handlePrint}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Cetak Printer</span>
+                <span>Dialog Print</span>
               </button>
+              {connectedPrinter && (
+                <button
+                  type="button"
+                  disabled={printingDirect}
+                  onClick={() => void handleDirectPrint(printReceipt)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{printingDirect ? 'Mencetak...' : 'Cetak Langsung'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {printerModalOpen && (
+        <PrinterSettingsModal
+          storeName={warehouseName}
+          settings={printerSettings}
+          connected={connectedPrinter}
+          onChangeSettings={handleUpdatePrinterSettings}
+          onConnectionChange={setConnectedPrinter}
+          onTestBrowserPrint={handleTestBrowserPrint}
+          onClose={() => setPrinterModalOpen(false)}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );
