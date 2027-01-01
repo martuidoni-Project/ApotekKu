@@ -41,6 +41,7 @@ function ApotekKuCashierApp() {
   const [loadingMedicines, setLoadingMedicines] = useState(false);
   const [catalogBlocked, setCatalogBlocked] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [retailSoldMap, setRetailSoldMap] = useState<Record<string, number>>({});
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -109,6 +110,30 @@ function ApotekKuCashierApp() {
   // Live subscribe to ALL sellable items from the Android APK warehouse (no limit, filtered by memberUids)
   const warehouseId = activeWarehouse?.id || null;
   const userId = userProfile?.userId || null;
+
+  useEffect(() => {
+    if (!warehouseId) {
+      setRetailSoldMap({});
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`apotekku_retail_acc_${warehouseId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const clean: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          const n = Math.max(0, Math.round(Number(v) || 0));
+          if (n > 0) clean[k] = n;
+        }
+        setRetailSoldMap(clean);
+      } else {
+        setRetailSoldMap({});
+      }
+    } catch {
+      setRetailSoldMap({});
+    }
+  }, [warehouseId]);
+
   useEffect(() => {
     if (!authReady || !userId || !warehouseId) return;
     setLoadingMedicines(true);
@@ -195,55 +220,64 @@ function ApotekKuCashierApp() {
     if (!warehouseId || !activeWarehouse || !userProfile) return;
     const actor = { uid: userProfile.userId, name: userProfile.displayName };
     const accKey = `apotekku_retail_acc_${warehouseId}`;
-    let retailAcc: Record<string, number> = {};
-    try {
-      const raw = localStorage.getItem(accKey);
-      if (raw) retailAcc = JSON.parse(raw) as Record<string, number>;
-    } catch {
-      retailAcc = {};
-    }
+    const retailAcc: Record<string, number> = { ...retailSoldMap };
+    const workingMedState: Record<string, Medicine> = {};
 
     for (const item of payload.cart) {
-      const med = medicines.find((m) => m.id === item.medicineId);
-      if (!med) continue;
+      const baseMed = workingMedState[item.medicineId] || medicines.find((m) => m.id === item.medicineId);
+      if (!baseMed) continue;
 
+      const before = Math.max(0, Math.round(baseMed.stock));
       let deductPacks = 0;
+
       if (item.isRetail) {
+        if (before <= 0) {
+          // Do not accumulate retail debt when warehouse stock is already 0
+          continue;
+        }
         const packSize = Math.max(1, item.unitsPerPack);
-        const totalRetail = (Number(retailAcc[med.id]) || 0) + Math.max(0, Math.round(item.quantity));
+        const totalRetail = (Number(retailAcc[baseMed.id]) || 0) + Math.max(0, Math.round(item.quantity));
         deductPacks = Math.floor(totalRetail / packSize);
-        retailAcc[med.id] = totalRetail % packSize;
+        const remainder = totalRetail % packSize;
+        if (remainder > 0) retailAcc[baseMed.id] = remainder;
+        else delete retailAcc[baseMed.id];
       } else {
         deductPacks = Math.max(0, Math.round(item.quantity));
       }
 
       if (deductPacks <= 0) continue;
 
-      const before = Math.max(0, Math.round(med.stock));
       const after = Math.max(0, before - deductPacks);
       const actualDelta = after - before;
       if (actualDelta === 0) continue;
 
+      if (after <= 0) {
+        delete retailAcc[baseMed.id];
+      }
+
       const { batches: updatedBatches, usedBatch } = deductBatchesFEFO(
-        med.batches || [],
+        baseMed.batches || [],
         deductPacks
       );
 
+      const updatedMed: Medicine = {
+        ...baseMed,
+        stock: after,
+        batches: updatedBatches,
+      };
+      workingMedState[baseMed.id] = updatedMed;
+
       await saveMedicine(
         warehouseId,
-        med.memberUids?.length ? med.memberUids : activeWarehouse.memberUids,
-        {
-          ...med,
-          stock: after,
-          batches: updatedBatches,
-        },
+        baseMed.memberUids?.length ? baseMed.memberUids : activeWarehouse.memberUids,
+        updatedMed,
         actor,
-        med.id
+        baseMed.id
       );
 
       await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
-        medicineId: med.id,
-        medicineName: med.name,
+        medicineId: baseMed.id,
+        medicineName: baseMed.name,
         delta: actualDelta,
         reason: `[POS ${payload.receiptNumber} ${payload.paymentMethod}] ${payload.customerName}${item.isRetail ? ' (ecer)' : ''}`.slice(0, 160),
         batchNumber: usedBatch || item.batchNumber || '',
@@ -252,6 +286,7 @@ function ApotekKuCashierApp() {
       });
     }
 
+    setRetailSoldMap(retailAcc);
     try {
       localStorage.setItem(accKey, JSON.stringify(retailAcc));
     } catch {
@@ -332,6 +367,7 @@ function ApotekKuCashierApp() {
             warehouseName={activeWarehouse.name}
             cashierName={userProfile.displayName}
             medicines={medicines}
+            retailSoldMap={retailSoldMap}
             onCheckout={handlePOSCheckout}
             onNotify={notify}
           />

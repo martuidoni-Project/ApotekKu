@@ -108,6 +108,7 @@ export const POSView: React.FC<{
   warehouseName: string;
   cashierName: string;
   medicines: Medicine[];
+  retailSoldMap: Record<string, number>;
   onCheckout: (payload: {
     cart: CartItem[];
     paymentMethod: PosReceipt['paymentMethod'];
@@ -118,7 +119,7 @@ export const POSView: React.FC<{
     receiptNumber: string;
   }) => Promise<void>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
-}> = ({ warehouseId, warehouseName, cashierName, medicines, onCheckout, onNotify }) => {
+}> = ({ warehouseId, warehouseName, cashierName, medicines, retailSoldMap, onCheckout, onNotify }) => {
   const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -183,6 +184,16 @@ export const POSView: React.FC<{
         .includes(q);
     });
   }, [medicines, search, categoryFilter]);
+
+  const cartUsedRetailMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const c of cart) {
+      const units = Math.max(1, c.unitsPerPack || 1);
+      const qtyInBase = c.isRetail ? c.quantity : c.quantity * units;
+      map[c.medicineId] = (map[c.medicineId] || 0) + qtyInBase;
+    }
+    return map;
+  }, [cart]);
 
   const addToCart = (med: Medicine, isRetail: boolean) => {
     const calc = getCashierPricing(med, roundingStep);
@@ -514,9 +525,29 @@ export const POSView: React.FC<{
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-2.5 max-h-[calc(100vh-215px)] sm:max-h-[calc(100vh-250px)] overflow-y-auto pr-0.5 sm:pr-1">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = getCashierPricing(med, roundingStep);
-                const canRetail = med.unitsPerPack > 1;
-                const stockQty = Math.max(0, Number(med.stock) || 0);
-                const isOutOfStock = stockQty <= 0;
+                const packSize = Math.max(1, Math.floor(Number(med.unitsPerPack) || 1));
+                const canRetail = packSize > 1;
+                const retailLabel = med.retailUnitName || 'Tablet';
+                const stockPacks = Math.max(0, Number(med.stock) || 0);
+                const soldLoose = canRetail ? Math.max(0, Math.round(retailSoldMap[med.id] || 0)) : 0;
+                const totalRetailStock = canRetail ? Math.max(0, stockPacks * packSize - soldLoose) : stockPacks;
+                const fullPacksLeft = canRetail ? Math.floor(totalRetailStock / packSize) : stockPacks;
+                const looseLeft = canRetail ? totalRetailStock % packSize : 0;
+                const isOutOfStock = canRetail ? totalRetailStock <= 0 : stockPacks <= 0;
+
+                const inCartBase = cartUsedRetailMap[med.id] || 0;
+                const projectedAfterCart = Math.max(0, totalRetailStock - inCartBase);
+                const projectedPacks = canRetail ? Math.floor(projectedAfterCart / packSize) : projectedAfterCart;
+                const projectedLoose = canRetail ? projectedAfterCart % packSize : 0;
+
+                const formatQtyDetail = (packs: number, loose: number, totalUnits: number) => {
+                  if (!canRetail) return `${formatNumber(packs)} ${med.unit}`;
+                  if (totalUnits <= 0) return `0 ${med.unit} (0 ${retailLabel})`;
+                  if (packs === 0) return `${formatNumber(loose)} ${retailLabel}`;
+                  if (loose === 0) return `${formatNumber(packs)} ${med.unit} (${formatNumber(totalUnits)} ${retailLabel})`;
+                  return `${formatNumber(packs)} ${med.unit} + ${formatNumber(loose)} ${retailLabel} (${formatNumber(totalUnits)} ${retailLabel})`;
+                };
+
                 return (
                   <div
                     key={med.id}
@@ -535,23 +566,38 @@ export const POSView: React.FC<{
                           {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
                         </p>
                       )}
+                      {canRetail && (
+                        <p className="mt-1 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400">
+                          Isi: 1 {med.unit} = <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{formatNumber(packSize)} {retailLabel}</span>
+                        </p>
+                      )}
                       {isOutOfStock ? (
-                        <p className="mt-1 sm:mt-1.5 text-[10px] sm:text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400 break-words">
-                          Stok kosong (0 {med.unit})
+                        <p className="mt-0.5 sm:mt-1 text-[10px] sm:text-xs font-mono font-medium tabular-nums text-rose-600 dark:text-rose-400 break-words">
+                          Stok kosong ({formatQtyDetail(0, 0, 0)})
                         </p>
                       ) : (
-                        <p className="mt-1 sm:mt-1.5 text-[10px] sm:text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 break-words">
-                          Stok:{' '}
-                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                            {formatNumber(stockQty)} {med.unit}
-                          </span>
-                          {canRetail && (
-                            <span className="text-slate-500 dark:text-slate-400">
-                              {' '}
-                              ({formatNumber(stockQty * med.unitsPerPack)} {med.retailUnitName})
+                        <div className="mt-0.5 sm:mt-1 space-y-0.5">
+                          <p className="text-[10px] sm:text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 break-words">
+                            {looseLeft > 0 ? 'Tersisa: ' : 'Stok: '}
+                            <span
+                              className={`font-semibold ${
+                                fullPacksLeft === 0 && canRetail
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {formatQtyDetail(fullPacksLeft, looseLeft, totalRetailStock)}
                             </span>
+                          </p>
+                          {inCartBase > 0 && (
+                            <p className="text-[10px] sm:text-[11px] font-mono tabular-nums text-amber-700 dark:text-amber-400 break-words">
+                              Sisa setelah keranjang:{' '}
+                              <span className="font-semibold">
+                                {formatQtyDetail(projectedPacks, projectedLoose, projectedAfterCart)}
+                              </span>
+                            </p>
                           )}
-                        </p>
+                        </div>
                       )}
                     </div>
                     <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
