@@ -9,6 +9,7 @@ import {
 } from './lib/firebase';
 import {
   createWarehouse,
+  deleteStockMovementsForReceipts,
   getOrCreateUserProfile,
   getWarehouseById,
   isPermissionDeniedError,
@@ -216,12 +217,13 @@ function ApotekKuCashierApp() {
     cashReceived: number;
     changeAmount: number;
     receiptNumber: string;
-  }) => {
-    if (!warehouseId || !activeWarehouse || !userProfile) return;
+  }): Promise<string[]> => {
+    if (!warehouseId || !activeWarehouse || !userProfile) return [];
     const actor = { uid: userProfile.userId, name: userProfile.displayName };
     const accKey = `apotekku_retail_acc_${warehouseId}`;
     const retailAcc: Record<string, number> = { ...retailSoldMap };
     const workingMedState: Record<string, Medicine> = {};
+    const movementIds: string[] = [];
 
     for (const item of payload.cart) {
       const baseMed = workingMedState[item.medicineId] || medicines.find((m) => m.id === item.medicineId);
@@ -275,7 +277,7 @@ function ApotekKuCashierApp() {
         baseMed.id
       );
 
-      await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
+      const moveId = await recordStockMovement(warehouseId, activeWarehouse.memberUids, {
         medicineId: baseMed.id,
         medicineName: baseMed.name,
         delta: actualDelta,
@@ -284,6 +286,7 @@ function ApotekKuCashierApp() {
         actorUid: actor.uid,
         actorName: actor.name,
       });
+      if (moveId) movementIds.push(moveId);
     }
 
     setRetailSoldMap(retailAcc);
@@ -292,6 +295,16 @@ function ApotekKuCashierApp() {
     } catch {
       // ignore storage errors
     }
+    return movementIds;
+  };
+
+  const handleDeleteReceipts = async (
+    targets: PosReceipt[]
+  ): Promise<{ deletedCount: number; permissionDenied: boolean }> => {
+    if (!warehouseId || !userProfile || targets.length === 0) {
+      return { deletedCount: 0, permissionDenied: false };
+    }
+    return deleteStockMovementsForReceipts(warehouseId, userProfile.userId, targets);
   };
 
   if (!authReady || loadingWarehouse) {
@@ -369,6 +382,7 @@ function ApotekKuCashierApp() {
             medicines={medicines}
             retailSoldMap={retailSoldMap}
             onCheckout={handlePOSCheckout}
+            onDeleteReceipts={handleDeleteReceipts}
             onNotify={notify}
           />
         )}

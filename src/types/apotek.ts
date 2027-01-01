@@ -209,6 +209,7 @@ export interface PosReceipt {
   cashReceived: number;
   changeAmount: number;
   note?: string;
+  movementIds?: string[];
 }
 
 export interface PurchaseOrderItem {

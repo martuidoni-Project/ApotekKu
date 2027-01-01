@@ -103,6 +103,30 @@ function getCashierPricing(med: Medicine, roundingStep: CashierRoundingStep) {
   };
 }
 
+function toLocalDateKey(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDayHeading(dateKey: string): string {
+  const today = toLocalDateKey(Date.now());
+  const yesterday = toLocalDateKey(Date.now() - 86_400_000);
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const formatted = dt.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  if (dateKey === today) return `Hari Ini — ${formatted}`;
+  if (dateKey === yesterday) return `Kemarin — ${formatted}`;
+  return formatted;
+}
+
 export const POSView: React.FC<{
   warehouseId: string;
   warehouseName: string;
@@ -117,12 +141,30 @@ export const POSView: React.FC<{
     cashReceived: number;
     changeAmount: number;
     receiptNumber: string;
-  }) => Promise<void>;
+  }) => Promise<string[]>;
+  onDeleteReceipts: (
+    targets: PosReceipt[]
+  ) => Promise<{ deletedCount: number; permissionDenied: boolean }>;
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
-}> = ({ warehouseId, warehouseName, cashierName, medicines, retailSoldMap, onCheckout, onNotify }) => {
+}> = ({
+  warehouseId,
+  warehouseName,
+  cashierName,
+  medicines,
+  retailSoldMap,
+  onCheckout,
+  onDeleteReceipts,
+  onNotify,
+}) => {
   const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [historyDateFilter, setHistoryDateFilter] = useState<string>('ALL');
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    label: string;
+    targets: PosReceipt[];
+  } | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('Umum');
@@ -278,7 +320,7 @@ export const POSView: React.FC<{
         .slice(2, 10)
         .replace(/-/g, '')}-${String(Date.now()).slice(-4)}`;
 
-      await onCheckout({
+      const movementIds = await onCheckout({
         cart,
         paymentMethod,
         customerName: customerName.trim() || 'Umum',
@@ -309,6 +351,7 @@ export const POSView: React.FC<{
         total,
         cashReceived,
         changeAmount,
+        movementIds,
       };
 
       const nextReceipts = [receipt, ...receipts];
@@ -356,6 +399,94 @@ export const POSView: React.FC<{
       expectedDrawer: (shift?.openingCash || 0) + cashTotal,
     };
   }, [receipts, shift]);
+
+  // Group receipts per calendar day (newest first)
+  const dailyGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        dateKey: string;
+        label: string;
+        items: PosReceipt[];
+        total: number;
+        cashTotal: number;
+        nonCashTotal: number;
+      }
+    >();
+    const sorted = [...receipts].sort((a, b) => b.createdAt - a.createdAt);
+    for (const r of sorted) {
+      const key = toLocalDateKey(r.createdAt);
+      let grp = map.get(key);
+      if (!grp) {
+        grp = {
+          dateKey: key,
+          label: formatDayHeading(key),
+          items: [],
+          total: 0,
+          cashTotal: 0,
+          nonCashTotal: 0,
+        };
+        map.set(key, grp);
+      }
+      grp.items.push(r);
+      grp.total += r.total;
+      if (r.paymentMethod === 'TUNAI') grp.cashTotal += r.total;
+      else grp.nonCashTotal += r.total;
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  }, [receipts]);
+
+  const visibleDailyGroups = useMemo(
+    () =>
+      historyDateFilter === 'ALL'
+        ? dailyGroups
+        : dailyGroups.filter((g) => g.dateKey === historyDateFilter),
+    [dailyGroups, historyDateFilter]
+  );
+
+  const handleConfirmHardDelete = async () => {
+    if (!deleteConfirm || deletingHistory) return;
+    setDeletingHistory(true);
+    try {
+      const targets = deleteConfirm.targets;
+      const targetIds = new Set(targets.map((t) => t.id));
+      const { deletedCount, permissionDenied } = await onDeleteReceipts(targets);
+
+      const next = receipts.filter((r) => !targetIds.has(r.id));
+      setReceipts(next);
+      saveReceipts(warehouseId, next);
+
+      if (printReceipt && targetIds.has(printReceipt.id)) {
+        setPrintReceipt(null);
+      }
+
+      if (historyDateFilter !== 'ALL' && !next.some((r) => toLocalDateKey(r.createdAt) === historyDateFilter)) {
+        setHistoryDateFilter('ALL');
+      }
+
+      if (permissionDenied) {
+        onNotify(
+          'info',
+          `${targets.length} riwayat dihapus di perangkat ini, namun aturan keamanan Firebase membatasi penghapusan log server.`
+        );
+      } else if (deletedCount > 0) {
+        onNotify(
+          'success',
+          `${targets.length} riwayat & ${deletedCount} log mutasi Firebase dihapus permanen.`
+        );
+      } else {
+        onNotify('success', `${targets.length} riwayat transaksi dihapus permanen.`);
+      }
+      setDeleteConfirm(null);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal menghapus riwayat transaksi.'
+      );
+    } finally {
+      setDeletingHistory(false);
+    }
+  };
 
   const handleUpdatePrinterSettings = (next: PrinterSettings) => {
     setPrinterSettings(next);
@@ -491,7 +622,7 @@ export const POSView: React.FC<{
           <div className="col-span-6 sm:col-span-7 space-y-2 sm:space-y-3 min-w-0">
             <div className="flex flex-col md:flex-row gap-2 sm:gap-2.5">
               <div className="relative flex-1 min-w-0">
-                <Barcode className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2" />
+                <Barcode className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-emerald-700 dark:text-emerald-400 absolute left-2.5 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={searchRef}
                   type="text"
@@ -502,8 +633,23 @@ export const POSView: React.FC<{
                   }}
                   onKeyDown={handleBarcodeEnter}
                   placeholder="Scan / cari obat..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 sm:pl-11 pr-2.5 sm:pr-4 py-2 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 sm:pl-11 pr-8 sm:pr-10 py-2 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
                 />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setVisibleCount(60);
+                      searchRef.current?.focus();
+                    }}
+                    aria-label="Hapus pencarian obat"
+                    title="Hapus pencarian"
+                    className="absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                )}
               </div>
               <select
                 value={categoryFilter}
@@ -847,57 +993,175 @@ export const POSView: React.FC<{
         </div>
       )}
 
-      {/* HISTORY TAB */}
+      {/* HISTORY TAB (Grouped per Day + Hard Delete) */}
       {tab === 'history' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="space-y-4">
           {receipts.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
               Belum ada transaksi kasir pada perangkat ini.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
-                  <tr>
-                    <th className="text-left px-4 py-3 font-semibold">No. Struk</th>
-                    <th className="text-left px-3 py-3 font-semibold">Waktu</th>
-                    <th className="text-left px-3 py-3 font-semibold">Pelanggan / Kasir</th>
-                    <th className="text-left px-3 py-3 font-semibold">Bayar</th>
-                    <th className="text-right px-3 py-3 font-semibold">Total</th>
-                    <th className="text-right px-4 py-3 font-semibold">Struk</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {receipts.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
-                        {r.receiptNumber}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                        {new Date(r.createdAt).toLocaleString('id-ID')}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {r.customerName} &middot; <span className="text-slate-500">{r.cashierName}</span>
-                      </td>
-                      <td className="px-3 py-2.5 font-medium">{r.paymentMethod}</td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums">
-                        {formatIDR(r.total)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setPrintReceipt(r)}
-                          className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Cetak</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              {/* History Toolbar */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={historyDateFilter}
+                    onChange={(e) => setHistoryDateFilter(e.target.value)}
+                    aria-label="Filter tanggal riwayat"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="ALL">Semua Hari ({dailyGroups.length} hari)</option>
+                    {dailyGroups.map((g) => (
+                      <option key={g.dateKey} value={g.dateKey}>
+                        {g.label} ({g.items.length})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    Total:{' '}
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {visibleDailyGroups.reduce((s, g) => s + g.items.length, 0)} transaksi
+                    </span>{' '}
+                    &middot;{' '}
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                      {formatIDR(visibleDailyGroups.reduce((s, g) => s + g.total, 0))}
+                    </span>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteConfirm({
+                      label:
+                        historyDateFilter === 'ALL'
+                          ? `semua ${receipts.length} riwayat transaksi`
+                          : `${visibleDailyGroups[0]?.items.length || 0} transaksi pada ${visibleDailyGroups[0]?.label || historyDateFilter}`,
+                      targets: visibleDailyGroups.flatMap((g) => g.items),
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {historyDateFilter === 'ALL' ? 'Hapus Semua Riwayat' : 'Hapus Tanggal Ini'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Daily Grouped Cards */}
+              {visibleDailyGroups.map((group) => (
+                <div
+                  key={group.dateKey}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+                >
+                  {/* Day Header */}
+                  <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h4 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {group.label}
+                      </h4>
+                      <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 mt-0.5">
+                        {group.items.length} transaksi &middot; Tunai {formatIDR(group.cashTotal)}{' '}
+                        &middot; Non-Tunai {formatIDR(group.nonCashTotal)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {formatIDR(group.total)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({
+                            label: `${group.items.length} transaksi pada ${group.label}`,
+                            targets: group.items,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[11px] font-semibold cursor-pointer"
+                        title={`Hapus permanen semua riwayat ${group.label}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Hapus Hari</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Day Transactions Table */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="border-b border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                        <tr>
+                          <th className="text-left px-4 py-2 font-medium">No. Struk</th>
+                          <th className="text-left px-3 py-2 font-medium">Jam</th>
+                          <th className="text-left px-3 py-2 font-medium">Pelanggan / Kasir</th>
+                          <th className="text-left px-3 py-2 font-medium">Bayar</th>
+                          <th className="text-right px-3 py-2 font-medium">Total</th>
+                          <th className="text-right px-4 py-2 font-medium">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {group.items.map((r) => (
+                          <tr key={r.id}>
+                            <td className="px-4 py-2.5">
+                              <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                                {r.receiptNumber}
+                              </p>
+                              <p className="text-[10px] text-slate-500 truncate max-w-[200px]">
+                                {r.items.map((it) => `${it.name} (${it.quantity})`).join(', ')}
+                              </p>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                              {new Date(r.createdAt).toLocaleTimeString('id-ID', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {r.customerName} &middot;{' '}
+                              <span className="text-slate-500">{r.cashierName}</span>
+                            </td>
+                            <td className="px-3 py-2.5 font-medium whitespace-nowrap">
+                              {r.paymentMethod}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                              {formatIDR(r.total)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setPrintReceipt(r)}
+                                  className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>Cetak</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDeleteConfirm({
+                                      label: `transaksi ${r.receiptNumber}`,
+                                      targets: [r],
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold hover:underline cursor-pointer"
+                                  title="Hapus permanen dari perangkat & Firebase"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Hapus</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </>
           )}
         </div>
       )}
@@ -1074,6 +1338,59 @@ export const POSView: React.FC<{
           onClose={() => setPrinterModalOpen(false)}
           onNotify={onNotify}
         />
+      )}
+
+      {/* HARD DELETE CONFIRMATION MODAL */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                Hapus Permanen Riwayat?
+              </h3>
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={() => setDeleteConfirm(null)}
+                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                Anda akan menghapus permanen{' '}
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {deleteConfirm.label}
+                </span>{' '}
+                beserta log mutasi terkait di Firebase.
+              </p>
+              <p className="text-slate-500 dark:text-slate-400">
+                Tindakan ini tidak dapat dibatalkan, namun <strong>tidak mengubah stok obat</strong> di
+                gudang APK Anda.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={() => setDeleteConfirm(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={() => void handleConfirmHardDelete()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingHistory ? 'Menghapus...' : 'Hapus Permanen'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -886,6 +886,68 @@ export async function recordStockMovement(
   }
 }
 
+export async function deleteStockMovementsForReceipts(
+  warehouseId: string,
+  uid: string,
+  receipts: Array<{ receiptNumber: string; movementIds?: string[] }>
+): Promise<{ deletedCount: number; permissionDenied: boolean }> {
+  const path = `warehouses/${warehouseId}/stock_movements`;
+  const idsToDelete = new Set<string>();
+  const receiptNumbersNeedingLookup = new Set<string>();
+
+  for (const r of receipts) {
+    if (r.movementIds && r.movementIds.length > 0) {
+      for (const id of r.movementIds) {
+        if (id) idsToDelete.add(id);
+      }
+    } else if (r.receiptNumber) {
+      receiptNumbersNeedingLookup.add(r.receiptNumber);
+    }
+  }
+
+  let permissionDenied = false;
+
+  // Fallback lookup for older receipts created before movementIds were stored locally
+  if (receiptNumbersNeedingLookup.size > 0) {
+    try {
+      const q = query(
+        collection(db, path),
+        where('memberUids', 'array-contains', uid),
+        limit(500)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const reason = String((d.data() as Record<string, unknown>)?.reason || '');
+        for (const rNum of receiptNumbersNeedingLookup) {
+          if (reason.startsWith(`[POS ${rNum} `)) {
+            idsToDelete.add(d.id);
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        permissionDenied = true;
+      }
+    }
+  }
+
+  let deletedCount = 0;
+  for (const docId of idsToDelete) {
+    try {
+      await deleteDoc(doc(db, `${path}/${docId}`));
+      deletedCount++;
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        permissionDenied = true;
+        break;
+      }
+    }
+  }
+
+  return { deletedCount, permissionDenied };
+}
+
 export async function fetchMovementsPage(
   warehouseId: string,
   uid: string,
