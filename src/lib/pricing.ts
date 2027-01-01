@@ -97,14 +97,12 @@ export function calculateMedicinePricing(input: {
   const autoSellBase = input.includeTax11 ? autoSellBaseBeforeTax * 1.11 : autoSellBaseBeforeTax;
   const rawAutoSellPrice = autoSellBase * (1 + margin / 100);
   const autoSellPrice = roundUpToStep(rawAutoSellPrice, step);
-  const finalSellPrice = input.hasCustomSellPrice && input.sellPrice > 0 ? input.sellPrice : autoSellPrice;
+  const finalSellPrice = input.sellPrice > 0 ? input.sellPrice : autoSellPrice;
 
-  const rawAutoRetailSellPrice = finalSellPrice / units;
+  const rawAutoRetailSellPrice = units > 1 ? finalSellPrice / units : finalSellPrice;
   const autoRetailSellPrice = roundUpToStep(rawAutoRetailSellPrice, step);
   const finalRetailSellPrice =
-    input.hasCustomRetailPrice && input.retailSellPrice > 0
-      ? input.retailSellPrice
-      : autoRetailSellPrice;
+    input.retailSellPrice > 0 ? input.retailSellPrice : autoRetailSellPrice;
 
   const grossMarginPackPercent =
     effectiveCostPerPack > 0

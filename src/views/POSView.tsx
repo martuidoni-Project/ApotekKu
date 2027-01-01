@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   calculateMedicinePricing,
+  formatDateID,
   formatIDR,
   formatNumber,
   getEarliestBatch,
@@ -92,18 +93,8 @@ function saveRoundingStep(warehouseId: string, step: CashierRoundingStep): void 
 
 function getCashierPricing(med: Medicine, roundingStep: CashierRoundingStep) {
   const calc = calculateMedicinePricing({ ...med, roundingStep });
-  const units = Math.max(1, Math.floor(Number(med.unitsPerPack) || 1));
-
-  // Always prefer exact sellPrice/retailSellPrice saved by the Android APK in Firestore.
-  // Only fall back to HNA + discount + PPN + margin calculation when stored price is 0.
-  const rawPackPrice =
-    Number(med.sellPrice) > 0 ? Number(med.sellPrice) : calc.autoSellPrice;
-  const rawRetailPrice =
-    Number(med.retailSellPrice) > 0
-      ? Number(med.retailSellPrice)
-      : units > 1
-      ? rawPackPrice / units
-      : rawPackPrice;
+  const rawPackPrice = calc.finalSellPrice;
+  const rawRetailPrice = calc.finalRetailSellPrice;
 
   const packPrice =
     roundingStep > 0 ? roundUpToStep(rawPackPrice, roundingStep) : Math.round(rawPackPrice);
@@ -175,6 +166,7 @@ export const POSView: React.FC<{
   const [tab, setTab] = useState<'cashier' | 'history' | 'shift'>('cashier');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [stockFilter, setStockFilter] = useState<'ALL' | 'AVAILABLE' | 'EMPTY'>('ALL');
   const [historyDateFilter, setHistoryDateFilter] = useState<string>('ALL');
   const [deleteConfirm, setDeleteConfirm] = useState<{
     label: string;
@@ -235,14 +227,23 @@ export const POSView: React.FC<{
     const q = search.trim().toLowerCase();
     return medicines.filter((m) => {
       if (categoryFilter !== 'ALL' && m.category !== categoryFilter) return false;
+      if (stockFilter !== 'ALL') {
+        const packSize = Math.max(1, Math.floor(Number(m.unitsPerPack) || 1));
+        const canRetail = packSize > 1;
+        const stockPacks = Math.max(0, Number(m.stock) || 0);
+        const soldLoose = canRetail ? Math.max(0, Math.round(retailSoldMap[m.id] || 0)) : 0;
+        const totalAvail = canRetail ? Math.max(0, stockPacks * packSize - soldLoose) : stockPacks;
+        if (stockFilter === 'AVAILABLE' && totalAvail <= 0) return false;
+        if (stockFilter === 'EMPTY' && totalAvail > 0) return false;
+      }
       if (!q) return true;
-      return [m.name, m.genericName, m.barcode, m.manufacturer, m.category]
+      return [m.name, m.genericName, m.barcode, m.manufacturer, m.category, m.location]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [medicines, search, categoryFilter]);
+  }, [medicines, search, categoryFilter, stockFilter, retailSoldMap]);
 
   const cartUsedRetailMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -749,7 +750,7 @@ export const POSView: React.FC<{
                   setCategoryFilter(e.target.value);
                   setVisibleCount(60);
                 }}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[180px]"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[165px]"
               >
                 <option value="ALL">Semua Kategori</option>
                 {categories.map((cat) => (
@@ -757,6 +758,19 @@ export const POSView: React.FC<{
                     {cat}
                   </option>
                 ))}
+              </select>
+              <select
+                value={stockFilter}
+                onChange={(e) => {
+                  setStockFilter(e.target.value as 'ALL' | 'AVAILABLE' | 'EMPTY');
+                  setVisibleCount(60);
+                }}
+                aria-label="Filter status stok"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 sm:px-3 py-2 sm:py-3 text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 md:max-w-[125px]"
+              >
+                <option value="ALL">Semua Stok</option>
+                <option value="AVAILABLE">Ada Stok</option>
+                <option value="EMPTY">Stok Kosong</option>
               </select>
             </div>
 
@@ -813,9 +827,11 @@ export const POSView: React.FC<{
                           <Info className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      {(med.category || med.manufacturer) && (
+                      {(med.category || med.manufacturer || med.location) && (
                         <p className="mt-0.5 text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {[med.category, med.manufacturer].filter(Boolean).join(' · ')}
+                          {[med.category, med.manufacturer, med.location ? `Rak ${med.location}` : '']
+                            .filter(Boolean)
+                            .join(' · ')}
                         </p>
                       )}
                       {canRetail && (
@@ -1544,8 +1560,17 @@ export const POSView: React.FC<{
       {/* PRICE DETAIL / FIREBASE INSPECTOR MODAL */}
       {inspectedMed && (() => {
         const calc = getCashierPricing(inspectedMed, roundingStep);
+        const stock = getStockState(inspectedMed);
+        const earliest = getEarliestBatch(inspectedMed);
         const rows: Array<[string, string]> = [
           ['Nama Barang', inspectedMed.name],
+          ['Barcode', inspectedMed.barcode || '-'],
+          ['Kategori / Rak', [inspectedMed.category, inspectedMed.location ? `Rak ${inspectedMed.location}` : ''].filter(Boolean).join(' · ') || '-'],
+          ['Expired Terdekat', earliest?.expiryDate ? formatDateID(earliest.expiryDate) : '-'],
+          ['Stok Gudang APK', `${formatNumber(stock.stockPacks)} ${inspectedMed.unit}${stock.canRetail ? ` (sisa ${formatNumber(stock.totalRetailStock)} ${stock.retailLabel})` : ''}`],
+          ...(stock.soldLoose > 0
+            ? [['Eceran Terjual Lokal', `${formatNumber(stock.soldLoose)} ${stock.retailLabel}`] as [string, string]]
+            : []),
           ['Harga Jual Firebase (sellPrice)', formatIDR(inspectedMed.sellPrice)],
           ['Flag Custom Jual (hasCustomSellPrice)', String(Boolean(inspectedMed.hasCustomSellPrice))],
           ['Harga Ecer Firebase (retailSellPrice)', formatIDR(inspectedMed.retailSellPrice)],
@@ -1553,7 +1578,7 @@ export const POSView: React.FC<{
           ['Harga Beli / HNA (buyPrice)', formatIDR(inspectedMed.buyPrice)],
           ['Diskon Beli (buyDiscountPercent)', `${inspectedMed.buyDiscountPercent || 0}%`],
           ['PPN 11% (includeTax11)', String(Boolean(inspectedMed.includeTax11))],
-          ['Margin / Laba (marginPercent)', `${inspectedMed.marginPercent ?? 0}%`],
+          ['Margin / Laba (marginPercent)', `${inspectedMed.marginPercent ?? 10}%`],
           ['Isi per Kemasan (unitsPerPack)', `${inspectedMed.unitsPerPack || 1} ${inspectedMed.retailUnitName || ''}`],
           ['PBF HNA per Unit (pbfHnaPerUnit)', formatIDR(inspectedMed.pbfHnaPerUnit || 0)],
           ['PBF Diskon (pbfDiscountPercent)', `${inspectedMed.pbfDiscountPercent || 0}%`],

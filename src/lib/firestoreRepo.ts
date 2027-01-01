@@ -238,14 +238,20 @@ export function mapMedicineDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): 
     }
   }
 
+  const rawMargin = d.marginPercent;
+  const parsedMargin =
+    rawMargin === undefined || rawMargin === null || rawMargin === '' || Number.isNaN(Number(rawMargin))
+      ? 10
+      : Math.max(0, Number(rawMargin));
+
   return {
     id: snap.id,
     warehouseId: d.warehouseId ? String(d.warehouseId) : undefined,
     memberUids: Array.isArray(d.memberUids) ? d.memberUids.map(String) : undefined,
-    name: String(d.name ?? d.nama ?? 'Tanpa Nama'),
-    genericName: d.genericName ? String(d.genericName) : undefined,
-    category: String(d.category ?? d.kategori ?? 'Lainnya'),
-    manufacturer: String(d.manufacturer ?? d.pabrik ?? ''),
+    name: String(d.name ?? d.nama ?? '').trim() || 'Tanpa Nama',
+    genericName: d.genericName ? String(d.genericName).trim() : undefined,
+    category: String(d.category ?? d.kategori ?? '').trim() || 'Lainnya',
+    manufacturer: String(d.manufacturer ?? d.pabrik ?? '').trim(),
     supplier: d.supplierName
       ? String(d.supplierName)
       : d.supplier
@@ -253,23 +259,23 @@ export function mapMedicineDoc(snap: QueryDocumentSnapshot | DocumentSnapshot): 
       : d.pbfDiscountSupplier
       ? String(d.pbfDiscountSupplier)
       : undefined,
-    barcode: d.barcode ? String(d.barcode) : undefined,
-    unit: String(d.unit ?? d.satuan ?? 'Box'),
-    stock: Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0,
-    minStock: Number(d.minStock ?? d.minimumStock ?? d.stokMinimum ?? 5) || 0,
-    buyPrice: Number(d.buyPrice ?? d.purchasePrice ?? d.hna ?? d.hargaBeli ?? 0) || 0,
-    buyDiscountPercent: Number(d.buyDiscountPercent ?? d.discountPercent ?? 0) || 0,
+    barcode: d.barcode ? String(d.barcode).trim() : undefined,
+    unit: String(d.unit ?? d.satuan ?? '').trim() || 'Box',
+    stock: Math.max(0, Number(d.stock ?? d.stok ?? d.quantity ?? 0) || 0),
+    minStock: Math.max(0, Number(d.minStock ?? d.minimumStock ?? d.stokMinimum ?? 5) || 0),
+    buyPrice: Math.max(0, Number(d.buyPrice ?? d.purchasePrice ?? d.hna ?? d.hargaBeli ?? 0) || 0),
+    buyDiscountPercent: Math.max(0, Number(d.buyDiscountPercent ?? d.discountPercent ?? 0) || 0),
     includeTax11: Boolean(d.includeTax11 ?? false),
-    marginPercent: Number(d.marginPercent ?? 10) || 0,
-    sellPrice: Number(d.sellPrice ?? d.hargaJual ?? 0) || 0,
+    marginPercent: parsedMargin,
+    sellPrice: Math.max(0, Number(d.sellPrice ?? d.hargaJual ?? 0) || 0),
     hasCustomSellPrice: Boolean(d.hasCustomSellPrice ?? false),
-    unitsPerPack: Math.max(1, Number(d.unitsPerPack ?? d.isiPerKemasan ?? 1) || 1),
-    retailUnitName: String(d.retailUnitName ?? d.satuanEceran ?? 'Strip'),
-    retailSellPrice: Number(d.retailSellPrice ?? d.hargaEceran ?? 0) || 0,
+    unitsPerPack: Math.max(1, Math.floor(Number(d.unitsPerPack ?? d.isiPerKemasan ?? 1) || 1)),
+    retailUnitName: String(d.retailUnitName ?? d.satuanEceran ?? '').trim() || 'Strip',
+    retailSellPrice: Math.max(0, Number(d.retailSellPrice ?? d.hargaEceran ?? 0) || 0),
     hasCustomRetailPrice: Boolean(d.hasCustomRetailPrice ?? false),
     pbfDiscountStatus: normalizePbfStatus(d.pbfDiscountStatus) as PbfDiscountStatus,
-    pbfDiscountPercent: Number(d.pbfDiscountPercent ?? 0) || 0,
-    pbfHnaPerUnit: Number(d.pbfHnaPerUnit ?? 0) || 0,
+    pbfDiscountPercent: Math.max(0, Number(d.pbfDiscountPercent ?? 0) || 0),
+    pbfHnaPerUnit: Math.max(0, Number(d.pbfHnaPerUnit ?? d.pbfHna ?? d.hnaPerUnit ?? 0) || 0),
     pbfDiscountSupplier: d.pbfDiscountSupplier ? String(d.pbfDiscountSupplier) : undefined,
     pbfDiscountUpdatedAtMillis: Number(d.pbfDiscountUpdatedAtMillis ?? 0) || 0,
     pricingUpdatedAtMillis: Number(d.pricingUpdatedAtMillis ?? 0) || 0,
