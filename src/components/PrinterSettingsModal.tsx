@@ -50,6 +50,7 @@ export const PrinterSettingsModal: React.FC<{
 }) => {
   const [activeTab, setActiveTab] = useState<'connection' | 'format'>('connection');
   const [busy, setBusy] = useState(false);
+  const [testSent, setTestSent] = useState(false);
   const btOk = isBluetoothSupported();
   const usbOk = isUsbSupported();
 
@@ -128,6 +129,8 @@ export const PrinterSettingsModal: React.FC<{
     try {
       const bytes = encodeTestPrintEscPos(storeName, settings);
       await printRawEscPos(bytes);
+      setTestSent(true);
+      window.setTimeout(() => setTestSent(false), 2200);
       onNotify('success', 'Uji cetak berhasil dikirim ke printer.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengirim uji cetak.');
@@ -182,44 +185,50 @@ export const PrinterSettingsModal: React.FC<{
   ];
 
   const inputCls =
-    'w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600';
+    'w-full rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white/80 dark:bg-slate-950/55 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 transition-colors';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-3 sm:p-4 apple-backdrop-in">
       <div
         className={`w-full ${
-          activeTab === 'format' ? 'max-w-3xl' : 'max-w-lg'
-        } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col transition-all`}
+          activeTab === 'format' ? 'max-w-3xl' : 'max-w-xl'
+        } apple-glass-modal apple-modal-in rounded-3xl overflow-hidden max-h-[92vh] flex flex-col transition-[max-width] duration-200 ease-out`}
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div>
-            <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-              Pengaturan Printer & Format Struk
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Atur koneksi printer thermal, nama apotek, isi baris, dan catatan struk
-            </p>
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center shrink-0">
+              <Printer className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-300" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
+                Pengaturan Printer & Format Struk
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                Koneksi thermal, ukuran kertas 58mm/80mm, dan isi struk
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label="Tutup pengaturan printer"
+            className="apple-press p-2 rounded-full text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-100/70 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Sub-tabs */}
-        <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-xs">
+        {/* macOS Segmented Tabs */}
+        <div className="px-5 sm:px-6 py-3 border-b border-slate-200/60 dark:border-white/[0.07] bg-slate-100/45 dark:bg-white/[0.02] shrink-0">
+          <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-200/75 dark:bg-slate-950/55 border border-slate-300/40 dark:border-white/[0.07] text-xs">
             <button
               type="button"
               onClick={() => setActiveTab('connection')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
+              className={`apple-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer ${
                 activeTab === 'connection'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-white/[0.13] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.2)]'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <Printer className="w-3.5 h-3.5" />
@@ -228,10 +237,10 @@ export const PrinterSettingsModal: React.FC<{
             <button
               type="button"
               onClick={() => setActiveTab('format')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold cursor-pointer ${
+              className={`apple-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold cursor-pointer ${
                 activeTab === 'format'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-white/[0.13] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.2)]'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
@@ -241,15 +250,15 @@ export const PrinterSettingsModal: React.FC<{
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 text-xs">
+        <div key={activeTab} className="p-5 sm:p-6 overflow-y-auto flex-1 text-xs apple-panel-in">
           {activeTab === 'connection' ? (
             <div className="space-y-5">
               {/* Connection Mode */}
-              <div className="space-y-2">
-                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+              <div className="space-y-2.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-200">
                   Metode Koneksi
                 </label>
-                <div className="grid sm:grid-cols-3 gap-2">
+                <div className="grid sm:grid-cols-3 gap-2.5">
                   {modeOptions.map((opt) => {
                     const Icon = opt.icon;
                     const active = settings.mode === opt.id;
@@ -258,18 +267,22 @@ export const PrinterSettingsModal: React.FC<{
                         key={opt.id}
                         type="button"
                         onClick={() => onChangeSettings({ ...settings, mode: opt.id })}
-                        className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                        className={`apple-press p-3.5 rounded-2xl border text-left cursor-pointer ${
                           active
-                            ? 'border-emerald-700 dark:border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/50'
-                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                            ? 'border-emerald-600/70 dark:border-emerald-400/65 bg-emerald-50/80 dark:bg-emerald-500/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_8px_20px_-10px_rgba(16,185,129,0.45)]'
+                            : 'border-slate-200/90 dark:border-white/[0.09] bg-white/55 dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.07] hover:border-slate-300 dark:hover:border-white/[0.18]'
                         }`}
                       >
-                        <Icon
-                          className={`w-4 h-4 mb-1.5 ${
-                            active ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center mb-2.5 ${
+                            active
+                              ? 'bg-emerald-600 dark:bg-emerald-400/20 text-white dark:text-emerald-300'
+                              : 'bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400'
                           }`}
-                        />
-                        <p className="font-semibold text-slate-900 dark:text-slate-100">{opt.label}</p>
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <p className="font-semibold text-slate-900 dark:text-slate-50">{opt.label}</p>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                           {opt.desc}
                         </p>
@@ -281,30 +294,45 @@ export const PrinterSettingsModal: React.FC<{
 
               {/* Direct pairing card for Bluetooth / USB */}
               {settings.mode !== 'BROWSER' && (
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+                <div
+                  className={`rounded-2xl border p-4 space-y-3 transition-colors ${
+                    connected && connected.mode === settings.mode
+                      ? 'border-emerald-300/80 dark:border-emerald-400/35 bg-emerald-50/70 dark:bg-emerald-500/[0.1]'
+                      : 'border-slate-200/80 dark:border-white/[0.09] bg-slate-50/70 dark:bg-white/[0.03]'
+                  }`}
+                >
                   {connected && connected.mode === settings.mode ? (
                     <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                          <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-300" />
+                        </div>
                         <div className="min-w-0">
-                          <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <p className="font-semibold text-slate-900 dark:text-slate-50 truncate">
                             Terhubung: {connected.name}
                           </p>
-                          <p className="text-[11px] text-slate-500">Siap mencetak struk ESC/POS</p>
+                          <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300/90 flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                            <span>Siap mencetak struk ESC/POS</span>
+                          </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleDisconnect()}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 font-semibold whitespace-nowrap cursor-pointer"
+                        className="apple-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300/90 dark:border-rose-400/35 bg-white/70 dark:bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/20 font-semibold whitespace-nowrap cursor-pointer"
                       >
                         <Unplug className="w-3.5 h-3.5" />
                         Putuskan
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        <span>Belum ada perangkat {settings.mode === 'BLUETOOTH' ? 'Bluetooth' : 'USB'} terhubung</span>
+                      </div>
                       <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                         {settings.mode === 'BLUETOOTH'
                           ? btOk
@@ -320,7 +348,7 @@ export const PrinterSettingsModal: React.FC<{
                         onClick={() =>
                           void handleConnect(settings.mode === 'BLUETOOTH' ? 'BLUETOOTH' : 'USB')
                         }
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                        className="apple-press inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-45 text-white dark:text-slate-950 font-semibold shadow-sm cursor-pointer"
                       >
                         {settings.mode === 'BLUETOOTH' ? (
                           <Bluetooth className="w-3.5 h-3.5" />
@@ -341,21 +369,21 @@ export const PrinterSettingsModal: React.FC<{
               )}
 
               {/* Paper Width & Auto Print */}
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300">
+              <div className="grid sm:grid-cols-2 gap-4 pt-1">
+                <div className="space-y-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200">
                     Ukuran Kertas Struk
                   </label>
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-950/55 border border-slate-300/40 dark:border-white/[0.07]">
                     {(['58mm', '80mm'] as const).map((w) => (
                       <button
                         key={w}
                         type="button"
                         onClick={() => onChangeSettings({ ...settings, paperWidth: w })}
-                        className={`py-1.5 rounded-md font-mono font-semibold cursor-pointer ${
+                        className={`apple-press py-2 rounded-xl font-mono font-semibold cursor-pointer ${
                           settings.paperWidth === w
-                            ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400'
+                            ? 'bg-white dark:bg-white/[0.14] text-emerald-700 dark:text-emerald-300 shadow-[0_1px_4px_rgba(0,0,0,0.18)]'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                         }`}
                       >
                         {w}
@@ -364,20 +392,20 @@ export const PrinterSettingsModal: React.FC<{
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                <div className="space-y-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-200">
                     Cetak Otomatis
                   </label>
-                  <label className="flex items-center gap-2 py-2 cursor-pointer text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.09] bg-white/55 dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer text-slate-700 dark:text-slate-200 transition-colors">
                     <input
                       type="checkbox"
                       checked={settings.autoPrint}
                       onChange={(e) =>
                         onChangeSettings({ ...settings, autoPrint: e.target.checked })
                       }
-                      className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                      className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
                     />
-                    <span>Otomatis cetak saat bayar</span>
+                    <span className="font-medium">Otomatis cetak saat bayar</span>
                   </label>
                 </div>
               </div>
@@ -584,20 +612,28 @@ export const PrinterSettingsModal: React.FC<{
         </div>
 
         {/* Footer Actions */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200/70 dark:border-white/[0.08] bg-slate-50/50 dark:bg-white/[0.02] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleTestPrint()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-700 dark:border-emerald-500 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer"
+            className={`apple-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border font-semibold cursor-pointer disabled:opacity-55 ${
+              testSent
+                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                : 'border-emerald-600/60 dark:border-emerald-400/50 bg-emerald-50/50 dark:bg-emerald-500/10 hover:bg-emerald-100/70 dark:hover:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+            }`}
           >
-            <FileCheck2 className="w-3.5 h-3.5" />
-            <span>Uji Cetak</span>
+            {testSent ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <FileCheck2 className="w-3.5 h-3.5" />
+            )}
+            <span>{testSent ? 'Terkirim' : 'Uji Cetak'}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer"
+            className="apple-press px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-slate-950 font-semibold shadow-[0_6px_18px_-6px_rgba(16,185,129,0.55)] cursor-pointer"
           >
             Simpan & Selesai
           </button>

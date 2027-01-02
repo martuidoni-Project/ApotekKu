@@ -14,6 +14,14 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  .dark body {
+    background-color: #0B1220;
+    background-image:
+      radial-gradient(900px 520px at 88% -8%, rgba(16, 185, 129, 0.085), transparent 62%),
+      radial-gradient(760px 460px at 8% -10%, rgba(56, 189, 248, 0.06), transparent 60%);
+    background-attachment: fixed;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
@@ -21,6 +29,155 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Apple Liquid Glass selective surfaces (used on header, modals, and floating toasts only) */
+.apple-glass-bar {
+  background-color: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  box-shadow:
+    inset 0 -1px 0 rgba(15, 23, 42, 0.06),
+    0 6px 24px -16px rgba(15, 23, 42, 0.14);
+}
+.dark .apple-glass-bar {
+  background-color: rgba(15, 23, 42, 0.72);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    0 10px 30px -18px rgba(0, 0, 0, 0.65);
+}
+
+.apple-glass-modal {
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 32px 72px -18px rgba(15, 23, 42, 0.28),
+    0 8px 24px -10px rgba(15, 23, 42, 0.14);
+}
+.dark .apple-glass-modal {
+  background-color: rgba(19, 28, 45, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    0 36px 84px -16px rgba(0, 0, 0, 0.78),
+    0 10px 28px -12px rgba(0, 0, 0, 0.52);
+}
+
+.apple-glass-toast {
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 40px -12px rgba(15, 23, 42, 0.22);
+}
+.dark .apple-glass-toast {
+  background-color: rgba(23, 33, 52, 0.84);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 22px 48px -14px rgba(0, 0, 0, 0.7);
+}
+
+/* Lightweight GPU-only motion utilities */
+@keyframes appleBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes appleModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes applePanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes appleItemIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes appleToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.apple-backdrop-in {
+  animation: appleBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.apple-modal-in {
+  animation: appleModalIn 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.apple-panel-in {
+  animation: applePanelIn 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.apple-item-in {
+  animation: appleItemIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.apple-toast-in {
+  animation: appleToastIn 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.apple-press {
+  transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 180ms ease;
+}
+.apple-press:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+/* Subtle elevation for catalog cards — intentionally NO backdrop-filter for 60fps large-list scroll */
+.apple-card-elevate {
+  transition: transform 170ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, box-shadow 200ms ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.apple-card-elevate:hover {
+  transform: translate3d(0, -1.5px, 0);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.16);
+}
+.dark .apple-card-elevate {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 2px 8px -4px rgba(0, 0, 0, 0.42);
+}
+.dark .apple-card-elevate:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 28px -12px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(52, 211, 153, 0.14);
 }
 
 /* Clean custom scrollbars for wide desktop POS & data tables */
@@ -32,17 +189,43 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: rgba(148, 163, 184, 0.35);
+  background-color: rgba(148, 163, 184, 0.32);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(100, 116, 139, 0.55);
+  background-color: rgba(148, 163, 184, 0.52);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple-backdrop-in,
+  .apple-modal-in,
+  .apple-panel-in,
+  .apple-item-in,
+  .apple-toast-in {
+    animation: none !important;
+  }
+  .apple-press,
+  .apple-card-elevate {
+    transition: none !important;
+  }
+  .apple-press:active:not(:disabled),
+  .apple-card-elevate:hover {
+    transform: none !important;
+  }
 }
 
 /* Thermal receipt print styling (58mm / 80mm thermal printer via browser print dialog) */
 @media print {
   @page {
     margin: 0;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
   body * {
     visibility: hidden !important;

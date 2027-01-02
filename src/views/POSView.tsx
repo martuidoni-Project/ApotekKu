@@ -739,7 +739,7 @@ export const POSView: React.FC<{
             }}
             aria-label="Pembulatan harga kasir"
             title="Pembulatan harga jual ke atas (sesuai kasir APK)"
-            className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+            className="apple-press px-2.5 py-2 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white/85 dark:bg-[#172235] text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500 cursor-pointer"
           >
             <option value={500}>Bulat Rp 500</option>
             <option value={1000}>Bulat Rp 1.000</option>
@@ -770,7 +770,7 @@ export const POSView: React.FC<{
               }
             }}
             title="Tarik ulang semua daftar barang, stok, dan harga terbaru langsung dari server Firebase (lewati cache)"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-xs font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            className="apple-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300/90 dark:border-emerald-400/30 bg-emerald-50 dark:bg-emerald-500/[0.12] hover:bg-emerald-100 dark:hover:bg-emerald-500/[0.2] text-xs font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
             <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan'}</span>
@@ -779,10 +779,10 @@ export const POSView: React.FC<{
           <button
             type="button"
             onClick={() => setPrinterModalOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+            className={`apple-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer ${
               connectedPrinter
-                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'border-emerald-300/90 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/[0.12] text-emerald-800 dark:text-emerald-300'
+                : 'border-slate-200/90 dark:border-white/[0.1] bg-white/85 dark:bg-[#172235] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2B42]'
             }`}
             title="Pengaturan printer thermal struk"
           >
@@ -794,7 +794,7 @@ export const POSView: React.FC<{
             </span>
           </button>
 
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs w-fit">
+          <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-200/75 dark:bg-[#0F172A]/80 border border-slate-300/40 dark:border-white/[0.08] text-xs w-fit">
             {(
               [
                 ['cashier', 'Kasir', ShoppingCart],
@@ -806,10 +806,10 @@ export const POSView: React.FC<{
                 key={k}
                 type="button"
                 onClick={() => setTab(k)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer ${
+                className={`apple-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap cursor-pointer ${
                   tab === k
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-white/[0.13] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.18)]'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -820,9 +820,9 @@ export const POSView: React.FC<{
         </div>
       </div>
 
-      {/* CASHIER TAB — Referensi 3: Dark Slate Shift Malam */}
+      {/* CASHIER TAB — Apple macOS Dark Slate Shift Malam */}
       {tab === 'cashier' && (
-        <div className="grid grid-cols-12 gap-2.5 sm:gap-4 lg:gap-5 items-start">
+        <div key="tab-cashier" className="apple-panel-in grid grid-cols-12 gap-2.5 sm:gap-4 lg:gap-5 items-start">
           {/* Left: Sleek search bar + touch chips + spacious 2-column touch cards */}
           <div className="col-span-6 sm:col-span-7 lg:col-span-7 xl:col-span-8 space-y-3 min-w-0">
             {/* Search & Stock Filter Row */}
@@ -839,7 +839,7 @@ export const POSView: React.FC<{
                   }}
                   onKeyDown={handleBarcodeEnter}
                   placeholder="Scan barcode atau cari obat..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700/90 bg-white dark:bg-[#1E293B] pl-10 sm:pl-11 pr-14 py-2.5 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500"
+                  className="w-full rounded-2xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#172235] pl-10 sm:pl-11 pr-14 py-2.5 sm:py-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500/80 transition-[border-color,box-shadow] duration-150"
                 />
                 <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                   {search && (
@@ -852,12 +852,12 @@ export const POSView: React.FC<{
                       }}
                       aria-label="Hapus pencarian obat"
                       title="Hapus pencarian"
-                      className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                      className="apple-press p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.1] cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-600 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+                  <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] border border-slate-300/80 dark:border-white/[0.12] text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400">
                     F2
                   </kbd>
                 </div>
@@ -869,7 +869,7 @@ export const POSView: React.FC<{
                   setVisibleCount(60);
                 }}
                 aria-label="Filter status stok"
-                className="rounded-xl border border-slate-300 dark:border-slate-700/90 bg-white dark:bg-[#1E293B] px-3 py-2.5 sm:py-3 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 sm:max-w-[140px] cursor-pointer"
+                className="rounded-2xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#172235] px-3 py-2.5 sm:py-3 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 sm:max-w-[140px] focus:outline-none focus:ring-2 focus:ring-emerald-500/35 focus:border-emerald-500/80 transition-colors cursor-pointer"
               >
                 <option value="ALL">Semua Stok</option>
                 <option value="AVAILABLE">Ada Stok</option>
@@ -889,10 +889,10 @@ export const POSView: React.FC<{
                       setCategoryFilter(cat);
                       setVisibleCount(60);
                     }}
-                    className={`px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                    className={`apple-press px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap border cursor-pointer ${
                       active
-                        ? 'bg-emerald-600 dark:bg-emerald-500/20 border-emerald-600 dark:border-emerald-400 text-white dark:text-emerald-300'
-                        : 'bg-white dark:bg-[#1E293B] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400 dark:hover:border-emerald-500/60'
+                        ? 'bg-emerald-600 dark:bg-emerald-500/20 border-emerald-600 dark:border-emerald-400/70 text-white dark:text-emerald-200 shadow-[0_4px_14px_-6px_rgba(16,185,129,0.5)]'
+                        : 'bg-white dark:bg-[#172235] border-slate-200/90 dark:border-white/[0.09] text-slate-600 dark:text-slate-300 hover:border-emerald-400 dark:hover:border-emerald-400/50 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {cat === 'ALL' ? 'Semua' : cat}
@@ -902,7 +902,7 @@ export const POSView: React.FC<{
             </div>
 
             {/* Spacious 2-Column Touch-Friendly Medicine Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5 max-h-[calc(100vh-250px)] sm:max-h-[calc(100vh-275px)] overflow-y-auto pr-0.5 sm:pr-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5 max-h-[calc(100vh-250px)] sm:max-h-[calc(100vh-275px)] overflow-y-auto pr-0.5 sm:pr-1 pb-2">
               {filteredMedicines.slice(0, visibleCount).map((med) => {
                 const calc = getCashierPricing(med, roundingStep);
                 const {
@@ -938,17 +938,17 @@ export const POSView: React.FC<{
                 return (
                   <div
                     key={med.id}
-                    className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-3 transition-colors min-w-0 ${
+                    className={`apple-card-elevate rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-3 min-w-0 ${
                       isOutOfStock
-                        ? 'bg-white/70 dark:bg-[#1E293B]/60 border-rose-200 dark:border-rose-500/35 opacity-80'
-                        : 'bg-white dark:bg-[#1E293B] border-slate-200 dark:border-slate-700/80 hover:border-emerald-400 dark:hover:border-emerald-500/70'
+                        ? 'bg-white/70 dark:bg-[#172235]/55 border-rose-200 dark:border-rose-500/30 opacity-80'
+                        : 'bg-white dark:bg-[#172235] border-slate-200/90 dark:border-white/[0.08] hover:border-emerald-400/80 dark:hover:border-emerald-400/45'
                     }`}
                   >
                     <div className="min-w-0 space-y-2">
                       {/* Title + Info Button */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-slate-50 leading-snug line-clamp-2 break-words">
+                          <p className="text-sm sm:text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-snug line-clamp-2 break-words">
                             {med.name}
                           </p>
                           {(med.category || med.location) && (
@@ -964,7 +964,7 @@ export const POSView: React.FC<{
                           onClick={() => setInspectedMed(med)}
                           title="Lihat detail rumus & data harga dari Firebase"
                           aria-label={`Detail harga ${med.name}`}
-                          className="p-1 rounded-lg text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-700/60 shrink-0 cursor-pointer"
+                          className="apple-press p-1.5 rounded-full text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-300 hover:bg-slate-100 dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
                         >
                           <Info className="w-4 h-4" />
                         </button>
@@ -1010,8 +1010,8 @@ export const POSView: React.FC<{
                       )}
                     </div>
 
-                    {/* Prominent Outlined Mint-Emerald Touch Price Buttons */}
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    {/* Prominent Outlined Mint-Emerald Touch Price Buttons (stacked on tablet portrait to prevent overflow) */}
+                    <div className="flex flex-col xl:flex-row gap-2">
                       <button
                         type="button"
                         disabled={!canAddPack}
@@ -1023,10 +1023,10 @@ export const POSView: React.FC<{
                             ? `Sisa stok tidak cukup untuk 1 ${med.unit}`
                             : `Tambah 1 ${med.unit}`
                         }
-                        className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border-1.5 text-center transition-colors ${
+                        className={`apple-press flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-center ${
                           canAddPack
-                            ? 'bg-emerald-50/80 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/22 border-emerald-600/50 dark:border-emerald-400/70 cursor-pointer'
-                            : 'bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 opacity-50 cursor-not-allowed'
+                            ? 'bg-emerald-50/85 dark:bg-emerald-500/[0.11] hover:bg-emerald-100 dark:hover:bg-emerald-500/[0.2] border-emerald-600/45 dark:border-emerald-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] cursor-pointer'
+                            : 'bg-slate-100 dark:bg-white/[0.03] border-slate-200 dark:border-white/[0.07] opacity-50 cursor-not-allowed'
                         }`}
                       >
                         <span
@@ -1039,7 +1039,7 @@ export const POSView: React.FC<{
                           {med.unit}
                         </span>
                         <span
-                          className={`block font-mono text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap ${
+                          className={`block font-mono text-[12px] xl:text-[13px] font-bold tracking-tight tabular-nums truncate ${
                             canAddPack
                               ? 'text-emerald-950 dark:text-emerald-100'
                               : 'text-slate-500 dark:text-slate-400'
@@ -1061,10 +1061,10 @@ export const POSView: React.FC<{
                               ? `Stok ${retailLabel} sudah habis`
                               : `Tambah 1 ${retailLabel}`
                           }
-                          className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border-1.5 text-center transition-colors ${
+                          className={`apple-press flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-center ${
                             canAddRetail
-                              ? 'bg-slate-50 dark:bg-slate-900/50 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 border-slate-300 dark:border-emerald-500/45 cursor-pointer'
-                              : 'bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 opacity-50 cursor-not-allowed'
+                              ? 'bg-slate-50 dark:bg-white/[0.035] hover:bg-emerald-50 dark:hover:bg-emerald-500/[0.14] border-slate-300/90 dark:border-emerald-400/35 cursor-pointer'
+                              : 'bg-slate-100 dark:bg-white/[0.03] border-slate-200 dark:border-white/[0.07] opacity-50 cursor-not-allowed'
                           }`}
                         >
                           <span
@@ -1077,7 +1077,7 @@ export const POSView: React.FC<{
                             {retailLabel}
                           </span>
                           <span
-                            className={`block font-mono text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap ${
+                            className={`block font-mono text-[12px] xl:text-[13px] font-bold tracking-tight tabular-nums truncate ${
                               canAddRetail
                                 ? 'text-slate-900 dark:text-slate-100'
                                 : 'text-slate-500 dark:text-slate-400'
@@ -1112,12 +1112,14 @@ export const POSView: React.FC<{
             </div>
           </div>
 
-          {/* Right: Cohesive Elevated Dark Checkout Panel (pinned right on phone, tablet, & desktop) */}
-          <div className="col-span-6 sm:col-span-5 lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3 sm:p-4 lg:p-5 space-y-3 sticky top-[4rem] sm:top-20 max-h-[calc(100vh-4.75rem)] sm:max-h-[calc(100vh-6rem)] overflow-y-auto min-w-0">
-            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-700/80">
+          {/* Right: Premium Elevated Checkout Panel (pinned right on phone, tablet, & desktop) */}
+          <div className="col-span-6 sm:col-span-5 lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#172235]/95 border border-slate-200/90 dark:border-white/[0.1] rounded-3xl p-3 sm:p-4 lg:p-5 space-y-3 sticky top-[4rem] sm:top-20 max-h-[calc(100vh-4.75rem)] sm:max-h-[calc(100vh-6rem)] overflow-y-auto min-w-0 shadow-[0_12px_36px_-18px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_20px_48px_-18px_rgba(0,0,0,0.68)]">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-white/[0.08]">
               <div className="flex items-center gap-2 min-w-0">
-                <ShoppingCart className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <h3 className="font-display text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-50 truncate">
+                <div className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center shrink-0">
+                  <ShoppingCart className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                </div>
+                <h3 className="font-display text-xs sm:text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
                   Keranjang ({cart.reduce((s, c) => s + c.quantity, 0)})
                 </h3>
               </div>
@@ -1129,7 +1131,7 @@ export const POSView: React.FC<{
                     onNotify('info', 'Pesanan dibatalkan. Stok barang tidak berkurang.');
                   }}
                   title="Batalkan pesanan & kosongkan keranjang (stok tidak berkurang)"
-                  className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-amber-700 dark:text-amber-300 hover:text-rose-600 dark:hover:text-rose-400 shrink-0 cursor-pointer"
+                  className="apple-press inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/15 hover:text-rose-600 dark:hover:text-rose-300 shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Batal</span>
@@ -1142,11 +1144,11 @@ export const POSView: React.FC<{
                 Ketuk harga kemasan atau eceran di kiri untuk menambah barang.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-700/70 max-h-48 sm:max-h-60 overflow-y-auto pr-0.5">
+              <div className="divide-y divide-slate-100 dark:divide-white/[0.06] max-h-48 sm:max-h-60 overflow-y-auto pr-0.5">
                 {cart.map((item) => (
                   <div
                     key={item.key}
-                    className="py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2 text-[11px] sm:text-xs"
+                    className="apple-item-in py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2 text-[11px] sm:text-xs"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 xl:truncate">
@@ -1161,7 +1163,7 @@ export const POSView: React.FC<{
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, item.quantity - 1)}
-                          className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
+                          className="apple-press w-7 h-7 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] hover:bg-slate-100 dark:hover:bg-white/[0.11] flex items-center justify-center cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -1170,19 +1172,19 @@ export const POSView: React.FC<{
                           min={1}
                           value={item.quantity}
                           onChange={(e) => updateCartQty(item.key, Number(e.target.value) || 1)}
-                          className="w-9 text-center font-mono font-bold tabular-nums rounded-lg border border-slate-200 dark:border-slate-600 bg-transparent py-1 text-xs"
+                          className="w-9 text-center font-mono font-bold tabular-nums rounded-lg border border-slate-200 dark:border-white/[0.1] bg-transparent py-1 text-xs focus:outline-none focus:border-emerald-500"
                         />
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, item.quantity + 1)}
-                          className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
+                          className="apple-press w-7 h-7 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] hover:bg-slate-100 dark:hover:bg-white/[0.11] flex items-center justify-center cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => updateCartQty(item.key, 0)}
-                          className="ml-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
+                          className="apple-press ml-0.5 p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1197,7 +1199,7 @@ export const POSView: React.FC<{
             )}
 
             {/* Pelanggan & Diskon */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-slate-200 dark:border-slate-700/80 text-[11px] sm:text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-slate-200/80 dark:border-white/[0.08] text-[11px] sm:text-xs">
               <div>
                 <label className="block text-slate-500 dark:text-slate-400 mb-1 text-[10px] font-medium">
                   Pelanggan
@@ -1206,7 +1208,7 @@ export const POSView: React.FC<{
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#0D1525] px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-colors"
                 />
               </div>
               <div>
@@ -1218,7 +1220,7 @@ export const POSView: React.FC<{
                   min={0}
                   value={discountInput}
                   onChange={(e) => setDiscountInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#0D1525] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-colors"
                 />
               </div>
             </div>
@@ -1227,7 +1229,7 @@ export const POSView: React.FC<{
             <div className="space-y-1.5 text-xs font-mono tabular-nums">
               <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span className="font-sans">Subtotal</span>
-                <span>{formatIDR(subtotal)}</span>
+                <span className="transition-opacity duration-150">{formatIDR(subtotal)}</span>
               </div>
               {discount > 0 && (
                 <div className="flex justify-between text-amber-700 dark:text-amber-300">
@@ -1235,11 +1237,11 @@ export const POSView: React.FC<{
                   <span>-{formatIDR(discount)}</span>
                 </div>
               )}
-              <div className="rounded-xl bg-emerald-100/80 dark:bg-emerald-400/20 border border-emerald-300 dark:border-emerald-400/45 px-3.5 py-3 flex items-center justify-between gap-2">
+              <div className="rounded-2xl bg-emerald-100/85 dark:bg-emerald-400/[0.16] border border-emerald-300 dark:border-emerald-400/35 px-3.5 py-3 flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
                 <span className="font-sans text-sm font-bold text-emerald-950 dark:text-emerald-100">
                   Total
                 </span>
-                <span className="text-lg sm:text-xl font-extrabold text-emerald-900 dark:text-emerald-200 whitespace-nowrap">
+                <span className="text-lg sm:text-xl font-extrabold tracking-tight text-emerald-900 dark:text-emerald-200 whitespace-nowrap transition-opacity duration-150">
                   {formatIDR(total)}
                 </span>
               </div>
@@ -1247,16 +1249,16 @@ export const POSView: React.FC<{
 
             {/* Payment Method Selector */}
             <div className="space-y-2.5 text-[11px] sm:text-xs">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#0D1525] border border-slate-200/80 dark:border-white/[0.08]">
                 {(['TUNAI', 'QRIS', 'DEBIT', 'TRANSFER'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setPaymentMethod(m)}
-                    className={`py-2 px-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer truncate ${
+                    className={`apple-press py-1.5 px-1.5 rounded-xl text-[10px] sm:text-[11px] font-bold cursor-pointer truncate ${
                       paymentMethod === m
-                        ? 'bg-emerald-600/15 dark:bg-emerald-400/20 border-emerald-600 dark:border-emerald-400 text-emerald-800 dark:text-emerald-200'
-                        : 'bg-slate-50 dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-500'
+                        ? 'bg-white dark:bg-emerald-500/[0.22] text-emerald-800 dark:text-emerald-200 shadow-[0_1px_4px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.14)] border border-emerald-500/30 dark:border-emerald-400/45'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
                     }`}
                   >
                     {m}
@@ -1286,7 +1288,7 @@ export const POSView: React.FC<{
                         value={cashInput}
                         onChange={(e) => setCashInput(e.target.value)}
                         placeholder={String(total)}
-                        className="w-full sm:w-32 text-right font-mono font-bold tabular-nums rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] px-2.5 py-1.5 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+                        className="w-full sm:w-32 text-right font-mono font-bold tabular-nums rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#0D1525] px-2.5 py-1.5 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-colors"
                       />
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1295,10 +1297,10 @@ export const POSView: React.FC<{
                           key={amt}
                           type="button"
                           onClick={() => setCashInput(String(amt))}
-                          className={`px-2.5 py-1 rounded-full border font-mono text-[10px] sm:text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                          className={`apple-press px-2.5 py-1 rounded-full border font-mono text-[10px] sm:text-[11px] font-semibold tabular-nums cursor-pointer ${
                             i === 0
-                              ? 'border-emerald-300 dark:border-emerald-500/50 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
-                              : 'border-slate-200 dark:border-slate-600 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-500'
+                              ? 'border-emerald-300 dark:border-emerald-400/45 bg-emerald-50 dark:bg-emerald-500/[0.14] text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-500/[0.24]'
+                              : 'border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0D1525] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/25'
                           }`}
                         >
                           {i === 0 ? 'Uang Pas' : formatIDR(amt)}
@@ -1319,7 +1321,7 @@ export const POSView: React.FC<{
                 type="button"
                 disabled={!canCheckout}
                 onClick={() => void handlePay()}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-45 text-white dark:text-slate-950 text-xs sm:text-sm font-extrabold leading-tight transition-colors cursor-pointer"
+                className="apple-press w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-40 text-white dark:text-slate-950 text-xs sm:text-sm font-extrabold leading-tight shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_10px_24px_-10px_rgba(16,185,129,0.65)] cursor-pointer"
               >
                 <CheckCircle2 className="w-4.5 h-4.5 shrink-0" />
                 <span className="truncate">
@@ -1333,7 +1335,7 @@ export const POSView: React.FC<{
 
       {/* HISTORY TAB (Grouped per Day + Hard Delete) */}
       {tab === 'history' && (
-        <div className="space-y-4">
+        <div key="tab-history" className="apple-panel-in space-y-4">
           {receipts.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
               Belum ada transaksi kasir pada perangkat ini.
@@ -1515,8 +1517,8 @@ export const POSView: React.FC<{
 
       {/* SHIFT RECAP TAB */}
       {tab === 'shift' && (
-        <div className="max-w-2xl space-y-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+        <div key="tab-shift" className="apple-panel-in max-w-2xl space-y-4">
+          <div className="bg-white dark:bg-[#172235] border border-slate-200/90 dark:border-white/[0.09] rounded-3xl p-6 space-y-5 shadow-[0_12px_36px_-18px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_16px_40px_-18px_rgba(0,0,0,0.55)]">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1617,22 +1619,22 @@ export const POSView: React.FC<{
 
       {/* THERMAL RECEIPT MODAL (80mm print-ready via browser dialog) */}
       {printReceipt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-4 apple-backdrop-in">
+          <div className="w-full max-w-sm apple-glass-modal apple-modal-in rounded-3xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between">
+              <span className="font-display text-sm font-bold text-slate-900 dark:text-slate-50">
                 Pratinjau Struk Thermal
               </span>
               <button
                 type="button"
                 onClick={() => setPrintReceipt(null)}
-                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                className="apple-press p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.1] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100 dark:bg-slate-950">
+            <div className="p-4 max-h-[65vh] overflow-y-auto bg-slate-100/80 dark:bg-slate-950/60">
               <ReceiptPaper
                 id="thermal-receipt-print-area"
                 receipt={printReceipt}
@@ -1641,18 +1643,18 @@ export const POSView: React.FC<{
               />
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
+            <div className="p-4 border-t border-slate-200/70 dark:border-white/[0.08] flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setPrintReceipt(null)}
-                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                className="apple-press px-3.5 py-2 rounded-xl border border-slate-300/80 dark:border-white/[0.12] bg-white/60 dark:bg-white/[0.05] text-xs font-semibold cursor-pointer"
               >
                 Tutup
               </button>
               <button
                 type="button"
                 onClick={handlePrint}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                className="apple-press flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300/80 dark:border-white/[0.12] bg-white/60 dark:bg-white/[0.05] text-xs font-semibold cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Dialog Print</span>
@@ -1662,7 +1664,7 @@ export const POSView: React.FC<{
                   type="button"
                   disabled={printingDirect}
                   onClick={() => void handleDirectPrint(printReceipt)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  className="apple-press flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-60 text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{printingDirect ? 'Mencetak...' : 'Cetak Langsung'}</span>
@@ -1689,12 +1691,12 @@ export const POSView: React.FC<{
 
       {/* CANCEL ORDER (VOID & RESTORE STOCK) CONFIRMATION MODAL */}
       {cancelConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-4 apple-backdrop-in">
+          <div className="w-full max-w-md apple-glass-modal apple-modal-in rounded-3xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-50">
                   Batalkan Pesanan &amp; Kembalikan Stok?
                 </h3>
               </div>
@@ -1702,7 +1704,7 @@ export const POSView: React.FC<{
                 type="button"
                 disabled={cancelingOrder}
                 onClick={() => setCancelConfirm(null)}
-                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                className="apple-press p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.1] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1719,7 +1721,7 @@ export const POSView: React.FC<{
                 </span>
                 ) akan dibatalkan.
               </p>
-              <div className="rounded-lg bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 p-3 space-y-1 max-h-40 overflow-y-auto">
+              <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-950/55 border border-slate-200/80 dark:border-white/[0.09] p-3 space-y-1 max-h-40 overflow-y-auto">
                 {cancelConfirm.items.map((it, i) => (
                   <div key={`${it.medicineId}-${i}`} className="flex justify-between gap-2 font-mono text-[11px]">
                     <span className="font-sans text-slate-800 dark:text-slate-200 truncate">
@@ -1737,12 +1739,12 @@ export const POSView: React.FC<{
                 ini dihapus dari riwayat serta rekap shift.
               </p>
             </div>
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+            <div className="px-5 py-3.5 border-t border-slate-200/70 dark:border-white/[0.08] flex items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={cancelingOrder}
                 onClick={() => setCancelConfirm(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                className="apple-press px-4 py-2 rounded-xl border border-slate-300/80 dark:border-white/[0.12] bg-white/60 dark:bg-white/[0.05] text-xs font-semibold cursor-pointer"
               >
                 Kembali
               </button>
@@ -1750,7 +1752,7 @@ export const POSView: React.FC<{
                 type="button"
                 disabled={cancelingOrder}
                 onClick={() => void handleConfirmCancelOrder()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                className="apple-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>{cancelingOrder ? 'Mengembalikan stok...' : 'Ya, Batalkan & Kembalikan Stok'}</span>
@@ -1762,17 +1764,17 @@ export const POSView: React.FC<{
 
       {/* HARD DELETE CONFIRMATION MODAL */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-4 apple-backdrop-in">
+          <div className="w-full max-w-md apple-glass-modal apple-modal-in rounded-3xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-50">
                 Hapus Permanen Riwayat?
               </h3>
               <button
                 type="button"
                 disabled={deletingHistory}
                 onClick={() => setDeleteConfirm(null)}
-                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                className="apple-press p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.1] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1790,12 +1792,12 @@ export const POSView: React.FC<{
                 gudang APK Anda.
               </p>
             </div>
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+            <div className="px-5 py-3.5 border-t border-slate-200/70 dark:border-white/[0.08] flex items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={deletingHistory}
                 onClick={() => setDeleteConfirm(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                className="apple-press px-4 py-2 rounded-xl border border-slate-300/80 dark:border-white/[0.12] bg-white/60 dark:bg-white/[0.05] text-xs font-semibold cursor-pointer"
               >
                 Batal
               </button>
@@ -1803,7 +1805,7 @@ export const POSView: React.FC<{
                 type="button"
                 disabled={deletingHistory}
                 onClick={() => void handleConfirmHardDelete()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                className="apple-press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{deletingHistory ? 'Menghapus...' : 'Hapus Permanen'}</span>
@@ -1851,11 +1853,11 @@ export const POSView: React.FC<{
         ];
         const copyText = rows.map(([k, v]) => `${k}: ${v}`).join('\n');
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-            <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-4 apple-backdrop-in">
+            <div className="w-full max-w-md apple-glass-modal apple-modal-in rounded-3xl overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
                 <div>
-                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50">
                     Detail Harga dari Firebase
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1865,12 +1867,12 @@ export const POSView: React.FC<{
                 <button
                   type="button"
                   onClick={() => setInspectedMed(null)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                  className="apple-press p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.1] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="p-4 overflow-y-auto flex-1 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <div className="p-4 overflow-y-auto flex-1 divide-y divide-slate-100 dark:divide-white/[0.07] text-xs">
                 {rows.map(([label, val]) => (
                   <div key={label} className="py-2 flex items-start justify-between gap-3">
                     <span className="text-slate-500 dark:text-slate-400">{label}</span>
@@ -1880,7 +1882,7 @@ export const POSView: React.FC<{
                   </div>
                 ))}
               </div>
-              <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="px-5 py-3.5 border-t border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={async () => {
@@ -1891,7 +1893,7 @@ export const POSView: React.FC<{
                       onNotify('error', 'Gagal menyalin teks.');
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  className="apple-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300/80 dark:border-white/[0.12] bg-white/60 dark:bg-white/[0.05] text-xs font-semibold cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>Salin Info</span>
@@ -1899,7 +1901,7 @@ export const POSView: React.FC<{
                 <button
                   type="button"
                   onClick={() => setInspectedMed(null)}
-                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                  className="apple-press px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
                 >
                   Tutup
                 </button>

@@ -34,14 +34,14 @@ export const ToastStack: React.FC<{
         return (
           <div
             key={t.id}
-            className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg text-sm text-slate-800 dark:text-slate-100"
+            className="apple-glass-toast apple-toast-in flex items-start gap-2.5 px-3.5 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.12] text-sm text-slate-800 dark:text-slate-100"
           >
             {icon}
-            <p className="flex-1 leading-snug">{t.text}</p>
+            <p className="flex-1 leading-snug text-[13px] font-medium">{t.text}</p>
             <button
               type="button"
               onClick={() => onDismiss(t.id)}
-              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+              className="apple-press rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-white/[0.1] p-1 cursor-pointer"
               aria-label="Tutup notifikasi"
             >
               <X className="w-3.5 h-3.5" />
